@@ -1,5 +1,4 @@
 import { Scene3D } from '@enable3d/phaser-extension'
-import { audio } from '../audio/AudioManager'
 
 /** Owns the Three.js renderer and disposable resources for a Phaser scene. */
 export class GameScene3D extends Scene3D {
@@ -27,6 +26,5 @@ export class GameScene3D extends Scene3D {
       this.third.renderer.domElement.remove()
     })
     this.accessThirdDimension()
-    audio.setSoundManager(this.sound)
   }
 }
