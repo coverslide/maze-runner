@@ -57,11 +57,13 @@ export function generateMaze(rows: number, columns: number, blankPercent = 0, ra
 
   const candidates = cells.flatMap((cell) => {
     const edges: Array<[number, Direction, number, Direction]> = []
-    if (cell.column < columns - 1 && cell.walls.east) edges.push([cell.row * columns + cell.column, 'east', cell.row * columns + cell.column + 1, 'west'])
-    if (cell.row < rows - 1 && cell.walls.south) edges.push([cell.row * columns + cell.column, 'south', (cell.row + 1) * columns + cell.column, 'north'])
+    if (cell.column < columns - 1 && cell.walls.east)
+      edges.push([cell.row * columns + cell.column, 'east', cell.row * columns + cell.column + 1, 'west'])
+    if (cell.row < rows - 1 && cell.walls.south)
+      edges.push([cell.row * columns + cell.column, 'south', (cell.row + 1) * columns + cell.column, 'north'])
     return edges
   })
-  const extraOpenings = Math.floor(candidates.length * blankPercent / 100)
+  const extraOpenings = Math.floor((candidates.length * blankPercent) / 100)
   for (let i = candidates.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1))
     ;[candidates[i], candidates[j]] = [candidates[j]!, candidates[i]!]

@@ -53,7 +53,7 @@ export function movePlayer(
   radius = PLAYER_RADIUS,
   wallThickness = WALL_THICKNESS,
 ): { position: Position2D; cell: number } {
-  let next = { ...position }
+  const next = { ...position }
   next.x = moveX(maze, next, delta.x, radius, wallThickness)
   next.z = moveZ(maze, next, delta.z, radius, wallThickness)
   const { index } = cellAt(maze, next)
