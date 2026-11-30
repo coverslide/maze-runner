@@ -1,6 +1,6 @@
 import type { Maze } from './generator'
 
-export const CELL_SIZE = 2
+export const CELL_SIZE = 3
 export const WALL_THICKNESS = 0.2
 export const PLAYER_RADIUS = 0.45
 
@@ -19,11 +19,16 @@ function moveX(maze: Maze, position: Position2D, amount: number, radius: number,
   if (!amount) return position.x
   const cell = cellAt(maze, position)
   const x = position.x + amount
-  if (amount > 0 && maze.cells[cell.index]!.walls.east) {
+  const cellData = maze.cells[cell.index]!
+  const opening = cellData.passages.east
+  const fitsOpening = Math.abs(position.z - cell.row * CELL_SIZE) + radius <= opening / 2
+  if (amount > 0 && (cellData.walls.east || !fitsOpening)) {
     const wallNearEdge = (cell.column + 0.5) * CELL_SIZE - wallThickness / 2
     return Math.min(x, wallNearEdge - radius)
   }
-  if (amount < 0 && maze.cells[cell.index]!.walls.west) {
+  const westOpening = cellData.passages.west
+  const fitsWestOpening = Math.abs(position.z - cell.row * CELL_SIZE) + radius <= westOpening / 2
+  if (amount < 0 && (cellData.walls.west || !fitsWestOpening)) {
     const wallNearEdge = (cell.column - 0.5) * CELL_SIZE + wallThickness / 2
     return Math.max(x, wallNearEdge + radius)
   }
@@ -34,11 +39,16 @@ function moveZ(maze: Maze, position: Position2D, amount: number, radius: number,
   if (!amount) return position.z
   const cell = cellAt(maze, position)
   const z = position.z + amount
-  if (amount > 0 && maze.cells[cell.index]!.walls.south) {
+  const cellData = maze.cells[cell.index]!
+  const opening = cellData.passages.south
+  const fitsOpening = Math.abs(position.x - cell.column * CELL_SIZE) + radius <= opening / 2
+  if (amount > 0 && (cellData.walls.south || !fitsOpening)) {
     const wallNearEdge = (cell.row + 0.5) * CELL_SIZE - wallThickness / 2
     return Math.min(z, wallNearEdge - radius)
   }
-  if (amount < 0 && maze.cells[cell.index]!.walls.north) {
+  const northOpening = cellData.passages.north
+  const fitsNorthOpening = Math.abs(position.x - cell.column * CELL_SIZE) + radius <= northOpening / 2
+  if (amount < 0 && (cellData.walls.north || !fitsNorthOpening)) {
     const wallNearEdge = (cell.row - 0.5) * CELL_SIZE + wallThickness / 2
     return Math.max(z, wallNearEdge + radius)
   }

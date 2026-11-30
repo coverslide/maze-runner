@@ -52,6 +52,16 @@ export function calculateFogCells(
     if (pathDistance <= pathLimit && radialDistance <= radius + softness + CELL_SIZE * 0.4) visible.add(index)
     if (pathDistance <= radius + CELL_SIZE * 0.4 && radialDistance <= radius) newlyExplored.add(index)
   }
+  for (const index of [...visible]) {
+    const cell = maze.cells[index]!
+    for (const edge of edges) {
+      const row = cell.row + edge.row
+      const column = cell.column + edge.column
+      if (row < 0 || row >= maze.rows || column < 0 || column >= maze.columns) continue
+      const neighbor = row * maze.columns + column
+      if (maze.cells[neighbor]!.blocked && cell.walls[edge.wall]) visible.add(neighbor)
+    }
+  }
   visible.add(start)
   newlyExplored.add(start)
   return { visible, newlyExplored }
