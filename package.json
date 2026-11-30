@@ -1,0 +1,48 @@
+{
+  "name": "maze-runner",
+  "description": "Maze Runner — a 3D recursive-backtracker maze escape game.",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc -b",
+    "build": "tsc -b && vite build",
+    "build:prod": "npm run build && node scripts/brotli.mjs",
+    "music:render": "node scripts/renderMusic.mjs",
+    "animations:bake": "node scripts/bakeHumanoidAnimations.mjs",
+    "characters:split": "node scripts/splitPlayerAnimations.mjs",
+    "animations:strip": "node scripts/splitPlayerAnimations.mjs --animations-only",
+    "brotli": "node scripts/brotli.mjs",
+    "clean": "node scripts/clean.mjs",
+    "preview": "vite preview",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run test",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "predev": "node scripts/ensure-game-config.mjs",
+    "prebuild": "node scripts/ensure-game-config.mjs"
+  },
+  "dependencies": {
+    "@coverslide/customelement": "^3.0.1",
+    "@coverslide/enable3d-canvasui": "^0.2.0",
+    "@enable3d/phaser-extension": "^0.26.1",
+    "phaser": "^3.88.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@typescript-eslint/parser": "^8.72.0",
+    "eslint": "^10.13.0",
+    "eslint-config-prettier": "^10.1.8",
+    "globals": "^16.5.0",
+    "prettier": "^3.9.10",
+    "strudel-render": "^0.1.0",
+    "typescript": "~5.8.3",
+    "typescript-eslint": "^8.72.0",
+    "vite": "^7.1.2",
+    "vitest": "^5.0.5"
+  }
+}
