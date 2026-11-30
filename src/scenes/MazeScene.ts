@@ -7,6 +7,7 @@ import { PlayerBase } from '../entities/PlayerBase'
 import { getPlayerCharacter } from '../players/characters'
 import { GameScene3D } from './GameScene3D'
 import { hideLoading, showLoading } from '../ui/loading'
+import { calculateFogCells } from '../maze/visibility'
 
 type Options = { rows: number; columns: number; blank: number; keys: number; fog: boolean }
 const PITCH = CELL_SIZE
@@ -15,6 +16,8 @@ const WALK_SPEED = 2.1
 const RUN_SPEED = 4.2
 const START = 0
 const EXIT_COLOR = 0x5df0b5
+const FOG_RADIUS = 5.5
+const FOG_SOFTNESS = 2
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
 
 const options: Options = { rows: 12, columns: 12, blank: 8, keys: 3, fog: true }
@@ -188,17 +191,46 @@ export class MazeMenuScene extends GameScene3D {
 type WallEntry = { cell: number; object: THREE.Mesh }
 type Treasure = { cell: number; object: THREE.Mesh }
 
+function addRadialFog(material: THREE.MeshStandardMaterial, center: THREE.Vector3) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uMazeFogCenter = { value: center }
+    shader.uniforms.uMazeFogColor = { value: new THREE.Color(0x071017) }
+    shader.uniforms.uMazeFogRadius = { value: FOG_RADIUS }
+    shader.uniforms.uMazeFogSoftness = { value: FOG_SOFTNESS }
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMazeWorldPosition;')
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvMazeWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+      )
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vMazeWorldPosition;\nuniform vec3 uMazeFogCenter;\nuniform vec3 uMazeFogColor;\nuniform float uMazeFogRadius;\nuniform float uMazeFogSoftness;',
+      )
+      .replace(
+        '#include <color_fragment>',
+        '#include <color_fragment>\nfloat mazeFogDistance = distance(vMazeWorldPosition.xz, uMazeFogCenter.xz);\nfloat mazeFogVisibility = 1.0 - smoothstep(uMazeFogRadius - uMazeFogSoftness, uMazeFogRadius + uMazeFogSoftness, mazeFogDistance);\ndiffuseColor.rgb = mix(uMazeFogColor, diffuseColor.rgb, mazeFogVisibility);',
+      )
+  }
+  material.customProgramCacheKey = () => 'maze-runner-radial-fog-v1'
+}
+
 export class MazeRunScene extends GameScene3D {
   private maze!: Maze
   private player?: PlayerBase
   private ui?: CanvasUi
   private readonly walls: WallEntry[] = []
   private readonly floors: WallEntry[] = []
+  private readonly markers: WallEntry[] = []
   private readonly treasures: Treasure[] = []
+  private readonly exploredCells = new Set<number>()
+  private readonly fogCenter = new THREE.Vector3()
   private remaining = 0
   private currentCell = START
   private movementMode: 'idle' | 'walk' | 'run' = 'idle'
   private readonly cameraOffset = new THREE.Vector3(0, 9, 7)
+  private fogRefreshElapsed = 0
   private moveKey?: (event: KeyboardEvent) => void
 
   constructor() {
@@ -207,6 +239,12 @@ export class MazeRunScene extends GameScene3D {
 
   async create() {
     showLoading('Building the maze…')
+    this.walls.length = 0
+    this.floors.length = 0
+    this.markers.length = 0
+    this.treasures.length = 0
+    this.exploredCells.clear()
+    this.fogRefreshElapsed = 0
     this.maze = generateMaze(options.rows, options.columns, options.blank)
     this.remaining = options.keys
     this.currentCell = START
@@ -221,6 +259,18 @@ export class MazeRunScene extends GameScene3D {
 
     const floorMat = new THREE.MeshStandardMaterial({ color: 0x263840, roughness: 0.92 })
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x748078, roughness: 0.82 })
+    const exploredFloorMat = new THREE.MeshStandardMaterial({ color: 0x39464a, roughness: 1 })
+    const exploredWallMat = new THREE.MeshStandardMaterial({ color: 0x505a5d, roughness: 1 })
+    const exploredTreasureMat = new THREE.MeshStandardMaterial({ color: 0x77766a, roughness: 1 })
+    if (options.fog) {
+      addRadialFog(floorMat, this.fogCenter)
+      addRadialFog(wallMat, this.fogCenter)
+    }
+    this.third.scene.userData.mazeExploredMaterials = {
+      floor: exploredFloorMat,
+      wall: exploredWallMat,
+      treasure: exploredTreasureMat,
+    }
     const floorGeometry = new THREE.BoxGeometry(PITCH, 0.12, PITCH)
     const wallGeometry = new THREE.BoxGeometry(PITCH + WALL_THICKNESS, WALL_HEIGHT, WALL_THICKNESS)
     const verticalGeometry = new THREE.BoxGeometry(WALL_THICKNESS, WALL_HEIGHT, PITCH + WALL_THICKNESS)
@@ -236,6 +286,7 @@ export class MazeRunScene extends GameScene3D {
       const floor = new THREE.Mesh(floorGeometry, floorMat)
       floor.position.set(x, -0.08, z)
       floor.receiveShadow = true
+      floor.userData.baseMaterial = floorMat
       this.third.scene.add(floor)
       this.floors.push({ cell: index, object: floor })
       for (const { d, dx, dz } of dirs) {
@@ -243,6 +294,7 @@ export class MazeRunScene extends GameScene3D {
         const mesh = new THREE.Mesh(dx === 0 ? wallGeometry : verticalGeometry, wallMat)
         mesh.position.set(x + (dx * PITCH) / 2, WALL_HEIGHT / 2 - 0.08, z + (dz * PITCH) / 2)
         mesh.castShadow = true
+        mesh.userData.baseMaterial = wallMat
         this.third.scene.add(mesh)
         this.walls.push({ cell: index, object: mesh })
       }
@@ -253,7 +305,9 @@ export class MazeRunScene extends GameScene3D {
       new THREE.MeshStandardMaterial({ color: EXIT_COLOR, emissive: 0x126342 }),
     )
     exitMesh.position.set(exit.column * PITCH, 0.12, exit.row * PITCH)
+    exitMesh.userData.baseMaterial = exitMesh.material
     this.third.scene.add(exitMesh)
+    this.markers.push({ cell: this.maze.cells.length - 1, object: exitMesh })
     const candidates = this.maze.cells
       .map((_, index) => index)
       .filter((index) => index !== START && index !== this.maze.cells.length - 1)
@@ -267,6 +321,7 @@ export class MazeRunScene extends GameScene3D {
         new THREE.OctahedronGeometry(0.42),
         new THREE.MeshStandardMaterial({ color: 0xffcf5d, emissive: 0x503500, metalness: 0.48, roughness: 0.35 }),
       )
+      object.userData.baseMaterial = object.material
       object.position.set(cell.column * PITCH, 0.55, cell.row * PITCH)
       this.third.scene.add(object)
       this.treasures.push({ cell: index, object })
@@ -343,6 +398,13 @@ export class MazeRunScene extends GameScene3D {
       this.setMovementMode('idle')
     }
 
+    this.fogCenter.copy(player.position)
+    this.fogRefreshElapsed += delta
+    if (options.fog && this.fogRefreshElapsed >= 100) {
+      this.fogRefreshElapsed = 0
+      this.refreshVisibility()
+    }
+
     const targetCamera = player.position.clone().add(this.cameraOffset)
     const follow = 1 - Math.exp(-Math.min(delta, 100) / 140)
     this.third.camera.position.lerp(targetCamera, follow)
@@ -368,37 +430,56 @@ export class MazeRunScene extends GameScene3D {
   private refreshVisibility() {
     if (!options.fog) {
       for (const entry of [...this.walls, ...this.floors]) entry.object.visible = true
+      for (const entry of this.markers) entry.object.visible = true
+      for (const entry of [...this.walls, ...this.floors, ...this.markers]) {
+        entry.object.material = entry.object.userData.baseMaterial as THREE.Material
+      }
       this.treasures.forEach((item) => {
         item.object.visible = true
+        item.object.material = item.object.userData.baseMaterial as THREE.Material
       })
       return
     }
-    const visible = new Set([this.currentCell])
-    const queue = [{ index: this.currentCell, distance: 0 }]
-    while (queue.length) {
-      const { index, distance } = queue.shift()!
-      if (distance >= 3) continue
-      const cell = this.maze.cells[index]!
-      const edges: Array<[Direction, number]> = [
-        ['north', index - this.maze.columns],
-        ['east', index + 1],
-        ['south', index + this.maze.columns],
-        ['west', index - 1],
-      ]
-      for (const [direction, next] of edges) {
-        if (cell.walls[direction] || next < 0 || next >= this.maze.cells.length || visible.has(next)) continue
-        if (
-          (direction === 'east' && cell.column === this.maze.columns - 1) ||
-          (direction === 'west' && cell.column === 0)
-        )
-          continue
-        visible.add(next)
-        queue.push({ index: next, distance: distance + 1 })
-      }
+    const fog = calculateFogCells(
+      this.maze,
+      this.currentCell,
+      { x: this.fogCenter.x, z: this.fogCenter.z },
+      FOG_RADIUS,
+      FOG_SOFTNESS,
+    )
+    for (const cell of fog.newlyExplored) this.exploredCells.add(cell)
+    const exploredMaterials = this.third.scene.userData.mazeExploredMaterials as {
+      floor: THREE.Material
+      wall: THREE.Material
+      treasure: THREE.Material
     }
-    for (const entry of [...this.walls, ...this.floors]) entry.object.visible = visible.has(entry.cell)
+    for (const entry of this.floors) {
+      const isVisible = fog.visible.has(entry.cell)
+      entry.object.visible = isVisible || this.exploredCells.has(entry.cell)
+      entry.object.material = isVisible
+        ? (entry.object.userData.baseMaterial as THREE.Material)
+        : exploredMaterials.floor
+    }
+    for (const entry of this.walls) {
+      const isVisible = fog.visible.has(entry.cell)
+      entry.object.visible = isVisible || this.exploredCells.has(entry.cell)
+      entry.object.material = isVisible
+        ? (entry.object.userData.baseMaterial as THREE.Material)
+        : exploredMaterials.wall
+    }
+    for (const entry of this.markers) {
+      const isVisible = fog.visible.has(entry.cell)
+      entry.object.visible = isVisible || this.exploredCells.has(entry.cell)
+      entry.object.material = isVisible
+        ? (entry.object.userData.baseMaterial as THREE.Material)
+        : exploredMaterials.wall
+    }
     this.treasures.forEach((item) => {
-      item.object.visible = visible.has(item.cell)
+      const isVisible = fog.visible.has(item.cell)
+      item.object.visible = isVisible || this.exploredCells.has(item.cell)
+      item.object.material = isVisible
+        ? (item.object.userData.baseMaterial as THREE.Material)
+        : exploredMaterials.treasure
     })
   }
 
