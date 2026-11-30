@@ -109,7 +109,8 @@ const mount = () => {
   setLoadingProgress(0.05, 'Preparing the maze…')
   dismissBootScreen()
 
-  // The Phaser extension loads Ammo before starting the game.
+  // Maze Runner does not use rigid-body physics, so start enable3d directly
+  // without downloading or initializing Ammo.
   enable3d(() => {
     if (disposed) {
       return
@@ -154,7 +155,7 @@ const mount = () => {
     } catch (error) {
       showLoadingError(error)
     }
-  }).withPhysics('./ammo')
+  })
 }
 
 const unmount = () => {

@@ -3,6 +3,7 @@ import { THREE } from '@enable3d/phaser-extension'
 import { CanvasUi, canvasUiOptions, type UiButton, type UiFrame } from '../ui/CanvasUi'
 import { generateMaze, type Direction, type Maze } from '../maze/generator'
 import { GameScene3D } from './GameScene3D'
+import { hideLoading } from '../ui/loading'
 
 type Options = { rows: number; columns: number; blank: number; keys: number; fog: boolean }
 const PITCH = 2
@@ -43,6 +44,7 @@ export class MazeMenuScene extends GameScene3D {
     this.buttons.push(this.startButton)
     this.ui = new CanvasUi(this, (frame) => this.drawMenu(frame), this.buttons, canvasUiOptions())
     this.ui.focusFirst()
+    hideLoading()
     const key = (event: KeyboardEvent) => {
       if (event.key === 'ArrowDown' || event.key.toLowerCase() === 's') this.ui?.moveFocus(0, 1)
       if (event.key === 'ArrowUp' || event.key.toLowerCase() === 'w') this.ui?.moveFocus(0, -1)
