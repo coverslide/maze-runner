@@ -9,6 +9,7 @@ import { getPlayerCharacter } from '../players/characters'
 import { GameScene3D } from './GameScene3D'
 import { hideLoading, showLoading } from '../ui/loading'
 import { calculateFogCells } from '../maze/visibility'
+import { MazeTouchControls } from '../input/MazeTouchControls'
 
 type Options = { rows: number; columns: number; blank: number; keys: number; fog: boolean }
 const PITCH = CELL_SIZE
@@ -27,7 +28,24 @@ const KEY_COLORS = [
 ] as const
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
 
-const options: Options = { rows: 12, columns: 12, blank: 8, keys: 3, fog: true }
+function initialTouchControls() {
+  try {
+    const saved = localStorage.getItem('maze-runner:touch-controls')
+    if (saved !== null) return saved === 'true'
+  } catch {
+    // Fall back to device detection when browser storage is unavailable.
+  }
+  return window.matchMedia?.('(pointer: coarse)').matches ?? false
+}
+
+const options: Options & { touch: boolean } = {
+  rows: 12,
+  columns: 12,
+  blank: 8,
+  keys: 3,
+  fog: true,
+  touch: initialTouchControls(),
+}
 
 export class MazeMenuScene extends GameScene3D {
   private ui?: CanvasUi
@@ -65,6 +83,14 @@ export class MazeMenuScene extends GameScene3D {
   }))
   private fogButton = this.addButton('fog', () => {
     options.fog = !options.fog
+  })
+  private touchButton = this.addButton('touch', () => {
+    options.touch = !options.touch
+    try {
+      localStorage.setItem('maze-runner:touch-controls', String(options.touch))
+    } catch {
+      // The in-memory preference remains active for this visit.
+    }
   })
 
   constructor() {
@@ -108,10 +134,10 @@ export class MazeMenuScene extends GameScene3D {
     const panelWidth = Math.min(520, width - 32)
     const left = (width - panelWidth) / 2
     const lineHeight = compact ? 48 : 58
-    const top = Math.max(24, (height - (lineHeight * 7 + 150)) / 2)
+    const top = Math.max(24, (height - (lineHeight * 8 + 150)) / 2)
     drawPanel(
       ctx,
-      { x: left, y: top - 8, width: panelWidth, height: lineHeight * 7 + 144 },
+      { x: left, y: top - 8, width: panelWidth, height: lineHeight * 8 + 144 },
       { fill: 'rgba(12,20,27,.94)', stroke: '#304452', radius: 18, lineWidth: 2 },
     )
     const title = inset({ x: left + 28, y: top + 8, width: panelWidth - 56, height: 58 }, { left: 0, right: 0 })
@@ -159,18 +185,32 @@ export class MazeMenuScene extends GameScene3D {
       { x: left + panelWidth - 118, y: fy - 6, width: 94, height: 40 },
       frame,
     )
+    const ty = fy + rowGap
+    drawText(
+      ctx,
+      `TOUCH CONTROLS  ${options.touch ? 'ON' : 'OFF'}`,
+      { x: left + 26, y: ty, width: panelWidth - 52, height: 38 },
+      { color: options.touch ? '#9debd4' : '#aab3b9', font: '700 15px system-ui' },
+    )
+    this.drawControl(
+      ctx,
+      this.touchButton,
+      'TOGGLE',
+      { x: left + panelWidth - 118, y: ty - 6, width: 94, height: 40 },
+      frame,
+    )
     this.drawControl(
       ctx,
       this.startButton,
       'ENTER THE MAZE',
-      { x: left + 26, y: fy + rowGap + 4, width: panelWidth - 52, height: 50 },
+      { x: left + 26, y: ty + rowGap + 4, width: panelWidth - 52, height: 50 },
       frame,
       true,
     )
     drawText(
       ctx,
       'WASD / arrows / left stick • Run by default • Shift to walk',
-      { x: left + 20, y: fy + rowGap + 62, width: panelWidth - 40, height: 24 },
+      { x: left + 20, y: ty + rowGap + 62, width: panelWidth - 40, height: 24 },
       { color: '#91a1a8', font: '12px system-ui', align: 'center' },
     )
   }
@@ -247,6 +287,7 @@ export class MazeRunScene extends GameScene3D {
   private completed = false
   private gamepadInteractPressed = false
   private moveKey?: (event: KeyboardEvent) => void
+  private touch?: MazeTouchControls
 
   constructor() {
     super({ key: 'maze' })
@@ -266,6 +307,8 @@ export class MazeRunScene extends GameScene3D {
     this.statusTimer = 0
     this.completed = false
     this.gamepadInteractPressed = false
+    this.touch?.dispose()
+    this.touch = undefined
     this.maze = generateMaze(options.rows, options.columns, options.blank, Math.random, options.keys)
     this.remaining = this.maze.keys.length
     this.currentCell = this.maze.start
@@ -368,6 +411,9 @@ export class MazeRunScene extends GameScene3D {
     player.addToScene()
     player.playIdle()
     this.player = player
+    if (options.touch) {
+      this.touch = new MazeTouchControls(this, () => this.tryOpenNearbyGate(), () => this.scene.start('menu'))
+    }
     const ladder = ladderAsset.scene.clone(true)
     ladder.scale.setScalar(1.8)
     ladder.position.set(exitCell.column * PITCH, 0.1, exitCell.row * PITCH)
@@ -432,6 +478,10 @@ export class MazeRunScene extends GameScene3D {
     if (!keyboardActive) {
       inputX = pad?.axes[0] ?? 0
       inputZ = pad?.axes[1] ?? 0
+    }
+    if (!keyboardActive && Math.hypot(inputX, inputZ) < 0.18 && this.touch) {
+      inputX = this.touch.moveX
+      inputZ = this.touch.moveY
     }
     const magnitude = Math.hypot(inputX, inputZ)
     const deadZone = 0.18

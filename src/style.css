@@ -246,6 +246,62 @@ body {
   touch-action: none;
 }
 
+.maze-touch-controls {
+  position: fixed;
+  inset: 0;
+  z-index: 16;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.maze-touch-stick {
+  position: absolute;
+  bottom: max(5vmin, env(safe-area-inset-bottom, 0px));
+  left: max(5vmin, env(safe-area-inset-left, 0px));
+  width: clamp(116px, 25vmin, 164px);
+  height: clamp(116px, 25vmin, 164px);
+  border: 2px solid rgb(185 242 206 / 55%);
+  border-radius: 50%;
+  background: rgb(7 16 23 / 38%);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.maze-touch-stick.is-active {
+  background: rgb(35 74 61 / 58%);
+}
+
+.maze-touch-stick__knob {
+  position: absolute;
+  inset: 34%;
+  border-radius: 50%;
+  background: #b9f2ce;
+  box-shadow: 0 0 16px rgb(185 242 206 / 35%);
+  pointer-events: none;
+}
+
+.maze-touch-button {
+  position: absolute;
+  right: max(5vmin, env(safe-area-inset-right, 0px));
+  min-width: 78px;
+  min-height: 48px;
+  border: 2px solid #48616c;
+  border-radius: 12px;
+  background: rgb(12 20 27 / 82%);
+  color: #e8fff0;
+  font: 800 13px system-ui, sans-serif;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.maze-touch-button:nth-of-type(1) {
+  bottom: max(8vmin, calc(env(safe-area-inset-bottom, 0px) + 84px));
+}
+
+.maze-touch-button:nth-of-type(2) {
+  top: max(18px, env(safe-area-inset-top, 0px));
+}
+
 /* Overlay menus own the pointer while paused, dead or choosing a boon. */
 .touch-controls.is-disabled {
   display: none;
