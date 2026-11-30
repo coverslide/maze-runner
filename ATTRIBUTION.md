@@ -1,8 +1,12 @@
-# army-clash — Asset Attribution
+# Maze Runner — Asset Attribution
 
 - **Town Center** base model: Quaternius, Ultimate Fantasy RTS pack. CC0 1.0.
 
 Runtime 3D models in `public/assets/`:
+
+- **Player model and animation library**: Quaternius, Ultimate Modular Males
+  and Ultimate Animated Characters. CC0 1.0; license texts are included in
+  `public/assets/characters/`.
 
 ## Known sources
 

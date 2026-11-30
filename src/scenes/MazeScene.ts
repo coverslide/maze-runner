@@ -2,12 +2,17 @@ import { drawPanel, drawText, inset } from '@coverslide/enable3d-canvasui'
 import { THREE } from '@enable3d/phaser-extension'
 import { CanvasUi, canvasUiOptions, type UiButton, type UiFrame } from '../ui/CanvasUi'
 import { generateMaze, type Direction, type Maze } from '../maze/generator'
+import { CELL_SIZE, PLAYER_RADIUS, WALL_THICKNESS, movePlayer } from '../maze/movement'
+import { PlayerBase } from '../entities/PlayerBase'
+import { getPlayerCharacter } from '../players/characters'
 import { GameScene3D } from './GameScene3D'
-import { hideLoading } from '../ui/loading'
+import { hideLoading, showLoading } from '../ui/loading'
 
 type Options = { rows: number; columns: number; blank: number; keys: number; fog: boolean }
-const PITCH = 2
+const PITCH = CELL_SIZE
 const WALL_HEIGHT = 2.4
+const WALK_SPEED = 2.1
+const RUN_SPEED = 4.2
 const START = 0
 const EXIT_COLOR = 0x5df0b5
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
@@ -83,7 +88,7 @@ export class MazeMenuScene extends GameScene3D {
     drawText(ctx, `FOG OF WAR  ${options.fog ? 'ON' : 'OFF'}`, { x: left + 26, y: fy, width: panelWidth - 52, height: 38 }, { color: options.fog ? '#9debd4' : '#aab3b9', font: '700 15px system-ui' })
     this.drawControl(ctx, this.fogButton, 'TOGGLE', { x: left + panelWidth - 118, y: fy - 6, width: 94, height: 40 }, frame)
     this.drawControl(ctx, this.startButton, 'ENTER THE MAZE', { x: left + 26, y: fy + rowGap + 4, width: panelWidth - 52, height: 50 }, frame, true)
-    drawText(ctx, 'Move: WASD / arrow keys    •    Escape: menu', { x: left + 20, y: fy + rowGap + 62, width: panelWidth - 40, height: 24 }, { color: '#91a1a8', font: '12px system-ui', align: 'center' })
+    drawText(ctx, 'WASD / arrows / left stick • Run by default • Shift to walk', { x: left + 20, y: fy + rowGap + 62, width: panelWidth - 40, height: 24 }, { color: '#91a1a8', font: '12px system-ui', align: 'center' })
   }
 
   private drawControl(ctx: CanvasRenderingContext2D, button: UiButton, label: string, rect: UiButton['rect'], frame: UiFrame, primary = false) {
@@ -99,19 +104,21 @@ type Treasure = { cell: number; object: THREE.Mesh }
 
 export class MazeRunScene extends GameScene3D {
   private maze!: Maze
-  private player!: THREE.Mesh
+  private player?: PlayerBase
   private ui?: CanvasUi
   private readonly walls: WallEntry[] = []
   private readonly floors: WallEntry[] = []
   private readonly treasures: Treasure[] = []
   private remaining = 0
   private currentCell = START
-  private moveDelay = 0
+  private movementMode: 'idle' | 'walk' | 'run' = 'idle'
+  private readonly cameraOffset = new THREE.Vector3(0, 9, 7)
   private moveKey?: (event: KeyboardEvent) => void
 
   constructor() { super({ key: 'maze' }) }
 
-  create() {
+  async create() {
+    showLoading('Building the maze…')
     this.maze = generateMaze(options.rows, options.columns, options.blank)
     this.remaining = options.keys
     this.currentCell = START
@@ -120,18 +127,15 @@ export class MazeRunScene extends GameScene3D {
     this.third.lights.hemisphereLight({ skyColor: 0xa5d5e8, groundColor: 0x10221a, intensity: 1.6 })
     const lamp = this.third.lights.directionalLight({ color: 0xffe0ae, intensity: 2.4 })
     lamp.position.set(-4, 12, 6)
-    const { rows, columns } = this.maze
-    const centerX = (columns - 1) * PITCH / 2
-    const centerZ = (rows - 1) * PITCH / 2
     const camera = this.third.camera
-    camera.position.set(centerX, Math.max(rows, columns) * 1.18, centerZ + 0.01)
-    camera.lookAt(centerX, 0, centerZ)
+    camera.position.copy(this.cameraOffset)
+    camera.lookAt(0, 0.8, 0)
 
     const floorMat = new THREE.MeshStandardMaterial({ color: 0x263840, roughness: 0.92 })
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x748078, roughness: 0.82 })
     const floorGeometry = new THREE.BoxGeometry(PITCH, 0.12, PITCH)
-    const wallGeometry = new THREE.BoxGeometry(PITCH + 0.04, WALL_HEIGHT, 0.16)
-    const verticalGeometry = new THREE.BoxGeometry(0.16, WALL_HEIGHT, PITCH + 0.04)
+    const wallGeometry = new THREE.BoxGeometry(PITCH + WALL_THICKNESS, WALL_HEIGHT, WALL_THICKNESS)
+    const verticalGeometry = new THREE.BoxGeometry(WALL_THICKNESS, WALL_HEIGHT, PITCH + WALL_THICKNESS)
     const dirs: Array<{ d: Direction; dx: number; dz: number }> = [
       { d: 'north', dx: 0, dz: -1 }, { d: 'east', dx: 1, dz: 0 },
       { d: 'south', dx: 0, dz: 1 }, { d: 'west', dx: -1, dz: 0 },
@@ -168,38 +172,86 @@ export class MazeRunScene extends GameScene3D {
       this.third.scene.add(object)
       this.treasures.push({ cell: index, object })
     }
-    this.player = new THREE.Mesh(new THREE.SphereGeometry(0.42, 20, 16), new THREE.MeshStandardMaterial({ color: 0x73e6b0, emissive: 0x123d2c }))
-    this.player.position.set(0, 0.42, 0)
-    this.third.scene.add(this.player)
     this.ui = new CanvasUi(this, (frame) => this.drawHud(frame), [], canvasUiOptions())
     this.moveKey = (event) => { if (event.key === 'Escape') this.scene.start('menu') }
     window.addEventListener('keydown', this.moveKey)
     this.deconstructor.add(() => this.moveKey && window.removeEventListener('keydown', this.moveKey))
+    const player = await PlayerBase.loadCharacter(this, getPlayerCharacter('male'))
+    player.groundOnOrigin(1.6)
+    player.position.set(0, 0, 0)
+    player.addToScene()
+    player.playIdle()
+    this.player = player
+    this.movementMode = 'idle'
     this.refreshVisibility()
+    camera.position.copy(player.position).add(this.cameraOffset)
+    camera.lookAt(player.position.x, 0.8, player.position.z)
+    hideLoading()
   }
 
   setSize(width: number, height: number) { super.setSize(width, height); this.ui?.resize() }
   update(_time: number, delta: number) {
     this.ui?.update()
-    this.moveDelay = Math.max(0, this.moveDelay - delta)
-    if (this.moveDelay > 0) return
+    const player = this.player
+    if (!player) return
+
     const keys = this.input.keyboard
-    const dir = keys?.addKey('LEFT')?.isDown || keys?.addKey('A')?.isDown ? 'west'
-      : keys?.addKey('RIGHT')?.isDown || keys?.addKey('D')?.isDown ? 'east'
-        : keys?.addKey('UP')?.isDown || keys?.addKey('W')?.isDown ? 'north'
-          : keys?.addKey('DOWN')?.isDown || keys?.addKey('S')?.isDown ? 'south' : undefined
-    if (!dir) return
-    this.moveDelay = 130
-    const cell = this.maze.cells[this.currentCell]!
-    if (cell.walls[dir]) return
-    const deltaCell: Record<Direction, number> = { north: -this.maze.columns, east: 1, south: this.maze.columns, west: -1 }
-    this.currentCell += deltaCell[dir]
-    const next = this.maze.cells[this.currentCell]!
-    this.player.position.set(next.column * PITCH, 0.42, next.row * PITCH)
+    let inputX = Number(Boolean(keys?.addKey('RIGHT')?.isDown || keys?.addKey('D')?.isDown)) - Number(Boolean(keys?.addKey('LEFT')?.isDown || keys?.addKey('A')?.isDown))
+    let inputZ = Number(Boolean(keys?.addKey('DOWN')?.isDown || keys?.addKey('S')?.isDown)) - Number(Boolean(keys?.addKey('UP')?.isDown || keys?.addKey('W')?.isDown))
+    const keyboardActive = inputX !== 0 || inputZ !== 0
+    if (!keyboardActive) {
+      const pad = navigator.getGamepads?.().find((gamepad) => gamepad?.connected)
+      inputX = pad?.axes[0] ?? 0
+      inputZ = pad?.axes[1] ?? 0
+    }
+    const magnitude = Math.hypot(inputX, inputZ)
+    const deadZone = 0.18
+    if (magnitude > deadZone) {
+      const strength = keyboardActive ? 1 : Math.min(1, (magnitude - deadZone) / (1 - deadZone))
+      const directionX = inputX / magnitude
+      const directionZ = inputZ / magnitude
+      const walk = Boolean(keys?.addKey('SHIFT')?.isDown)
+      const speed = walk ? WALK_SPEED : RUN_SPEED
+      const moved = movePlayer(
+        this.maze,
+        { x: player.position.x, z: player.position.z },
+        { x: directionX * strength * speed * Math.min(delta / 1000, 0.05), z: directionZ * strength * speed * Math.min(delta / 1000, 0.05) },
+        PLAYER_RADIUS,
+        WALL_THICKNESS,
+      )
+      player.position.set(moved.position.x, player.position.y, moved.position.z)
+      player.facePoint(moved.position.x + directionX, moved.position.z + directionZ)
+      this.setMovementMode(walk ? 'walk' : 'run')
+      if (moved.cell !== this.currentCell) {
+        this.currentCell = moved.cell
+        this.collectKeyAtCurrentCell()
+        this.refreshVisibility()
+        if (this.currentCell === this.maze.cells.length - 1 && this.remaining === 0) this.scene.start('menu')
+      }
+    } else {
+      this.setMovementMode('idle')
+    }
+
+    const targetCamera = player.position.clone().add(this.cameraOffset)
+    const follow = 1 - Math.exp(-Math.min(delta, 100) / 140)
+    this.third.camera.position.lerp(targetCamera, follow)
+    this.third.camera.lookAt(player.position.x, 0.8, player.position.z)
+  }
+
+  private setMovementMode(mode: 'idle' | 'walk' | 'run') {
+    if (!this.player || this.movementMode === mode) return
+    this.movementMode = mode
+    if (mode === 'walk') this.player.playWalk()
+    else if (mode === 'run') this.player.playRun()
+    else this.player.playIdle()
+  }
+
+  private collectKeyAtCurrentCell() {
     const key = this.treasures.findIndex((item) => item.cell === this.currentCell)
-    if (key >= 0) { this.treasures[key]!.object.visible = false; this.treasures.splice(key, 1); this.remaining-- }
-    this.refreshVisibility()
-    if (this.currentCell === this.maze.cells.length - 1 && this.remaining === 0) this.scene.start('menu')
+    if (key < 0) return
+    this.treasures[key]!.object.visible = false
+    this.treasures.splice(key, 1)
+    this.remaining--
   }
 
   private refreshVisibility() {
@@ -228,6 +280,6 @@ export class MazeRunScene extends GameScene3D {
   private drawHud(frame: UiFrame) {
     const { ctx, width } = frame
     drawPanel(ctx, { x: 14, y: 14, width: Math.min(420, width - 28), height: 44 }, { fill: 'rgba(7,16,23,.78)', stroke: '#426257', radius: 10 })
-    drawText(ctx, `KEYS ${this.remaining}   •   ${this.maze.rows} × ${this.maze.columns}   •   ESC MENU`, { x: 28, y: 21, width: Math.min(390, width - 56), height: 30 }, { color: '#ddf8e6', font: '700 13px system-ui' })
+    drawText(ctx, `KEYS ${this.remaining}   •   ${this.maze.rows} × ${this.maze.columns}   •   ${this.movementMode.toUpperCase()}   •   ESC MENU`, { x: 28, y: 21, width: Math.min(390, width - 56), height: 30 }, { color: '#ddf8e6', font: '700 13px system-ui' })
   }
 }

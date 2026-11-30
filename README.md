@@ -8,7 +8,8 @@ the exit. Optional fog of war reveals only the corridors reachable nearby.
 
 ## Controls
 
-- Move with **WASD** or the **arrow keys**.
+- Move freely with **WASD**, the **arrow keys**, or a controller's left stick.
+- Running is the default; hold **Shift** to walk.
 - Press **Escape** to return to the options menu.
 - Use the canvas menu controls to tune the next maze.
 
