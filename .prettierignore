@@ -3,5 +3,7 @@ dist/
 public/
 package-lock.json
 coverage/
+playwright-report/
+test-results/
 *.min.js
 *.min.css

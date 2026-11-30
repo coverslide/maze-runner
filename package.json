@@ -24,7 +24,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "predev": "node scripts/ensure-game-config.mjs",
-    "prebuild": "node scripts/ensure-game-config.mjs"
+    "prebuild": "node scripts/ensure-game-config.mjs",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@coverslide/customelement": "^3.0.1",
@@ -34,6 +35,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.11",
     "@typescript-eslint/parser": "^8.72.0",
     "eslint": "^10.13.0",
     "eslint-config-prettier": "^10.1.8",

@@ -29,6 +29,9 @@ npm run dev
 npm run build
 ```
 
+Run unit tests with `npm run check`. Run the browser smoke test with
+`npm run test:e2e` (Chromium required).
+
 The production build is written to the parent `maze-runner/` deployment
 directory. The game uses the shared source architecture and dependencies from
 the Army Clash project, but this repository is independent.

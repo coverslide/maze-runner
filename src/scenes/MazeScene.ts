@@ -263,6 +263,7 @@ export class MazeRunScene extends GameScene3D {
     this.exploredCells.clear()
     this.fogRefreshElapsed = 0
     this.elapsedSeconds = 0
+    this.statusTimer = 0
     this.completed = false
     this.gamepadInteractPressed = false
     this.maze = generateMaze(options.rows, options.columns, options.blank, Math.random, options.keys)
@@ -391,11 +392,11 @@ export class MazeRunScene extends GameScene3D {
     this.deconstructor.add(() => player.removeFromScene())
     this.movementMode = 'idle'
     this.fogCenter.copy(player.position)
+    this.statusMessage = ''
     this.collectKeyAtCurrentCell()
     this.refreshVisibility()
     camera.position.copy(player.position).add(this.cameraOffset)
     camera.lookAt(player.position.x, 0.8, player.position.z)
-    this.statusMessage = ''
     hideLoading()
   }
 
