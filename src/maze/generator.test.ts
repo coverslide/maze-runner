@@ -14,7 +14,7 @@ const randomForSeed = (seed: number) => () => {
   return seed / 0x100000000
 }
 
-describe('recursive-backtracker maze generation', () => {
+describe('room-and-passage cave generation', () => {
   it('keeps blocked cells walled off and randomizes start and exit inside walkable space', () => {
     const maze = generateMaze(10, 12, 20, seededRandom(), 3)
     const blocked = maze.cells.filter((cell) => cell.blocked)
@@ -54,6 +54,26 @@ describe('recursive-backtracker maze generation', () => {
     expect(new Set(passages).size).toBeGreaterThan(1)
     expect(maze.rooms.length).toBeGreaterThan(0)
     expect(maze.rooms.some((room) => room.width > 1 && room.height > 1)).toBe(true)
+    expect(new Set(maze.rooms.map((room) => room.cells.length)).size).toBeGreaterThan(1)
+    for (const room of maze.rooms) {
+      const reached = new Set([room.cells[0]!])
+      const queue = [room.cells[0]!]
+      while (queue.length) {
+        const index = queue.pop()!
+        const cell = maze.cells[index]!
+        for (const [direction, neighbor] of [
+          ['north', index - maze.columns],
+          ['east', index + 1],
+          ['south', index + maze.columns],
+          ['west', index - 1],
+        ] as const) {
+          if (cell.walls[direction] || maze.cells[neighbor]?.roomId !== room.id || reached.has(neighbor)) continue
+          reached.add(neighbor)
+          queue.push(neighbor)
+        }
+      }
+      expect(reached.size).toBe(room.cells.length)
+    }
   })
 
   it('keeps every key reachable in order across varied organic layouts', () => {
@@ -66,6 +86,21 @@ describe('recursive-backtracker maze generation', () => {
         expect(reached.has(key.cell), `seed ${seed}, key ${key.id}`).toBe(true)
         expect(reached.has(gate.from), `seed ${seed}, gate ${gate.id}`).toBe(true)
         expect(reached.has(gate.to), `seed ${seed}, gate ${gate.id}`).toBe(false)
+        openMazeGate(maze, gate.id)
+        reached = reachableCells(maze)
+      }
+      expect(reached.has(maze.exit), `seed ${seed}, exit`).toBe(true)
+    }
+  })
+
+  it('supports five sequential keys in the smallest, most obstructed maze size', () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const maze = generateMaze(5, 5, 30, randomForSeed(seed), 5)
+      expect(maze.gates, `seed ${seed}, ${maze.rooms.length} rooms, gate count`).toHaveLength(5)
+      let reached = reachableCells(maze)
+      for (const gate of maze.gates) {
+        const key = maze.keys.find((candidate) => candidate.id === gate.keyId)!
+        expect(reached.has(key.cell), `seed ${seed}, key ${key.id}`).toBe(true)
         openMazeGate(maze, gate.id)
         reached = reachableCells(maze)
       }

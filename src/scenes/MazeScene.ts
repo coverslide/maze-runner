@@ -1,7 +1,7 @@
 import { drawPanel, drawText, inset } from '@coverslide/enable3d-canvasui'
 import { THREE } from '@enable3d/phaser-extension'
 import { CanvasUi, canvasUiOptions, type UiButton, type UiFrame } from '../ui/CanvasUi'
-import { generateMaze, openMazeGate, type Direction, type Maze } from '../maze/generator'
+import { generateMaze, openMazeGate, type Maze } from '../maze/generator'
 import { CELL_SIZE, PLAYER_RADIUS, WALL_THICKNESS, movePlayer } from '../maze/movement'
 import { PlayerBase } from '../entities/PlayerBase'
 import { loadGLTF } from '../entities/loadGLTF'
@@ -10,12 +10,11 @@ import { GameScene3D } from './GameScene3D'
 import { hideLoading, showLoading } from '../ui/loading'
 import { calculateFogCells } from '../maze/visibility'
 import { MazeTouchControls } from '../input/MazeTouchControls'
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { createPerlin2D } from '../maze/noise'
+import { createCaveSurface } from '../maze/caveSurface'
 
 type Options = { rows: number; columns: number; blank: number; keys: number; fog: boolean }
 const PITCH = CELL_SIZE
-const WALL_HEIGHT = 2.4
+const GATE_HEIGHT = 6.7
 const WALK_SPEED = 2.1
 const RUN_SPEED = 4.2
 const EXIT_COLOR = 0x5df0b5
@@ -240,6 +239,52 @@ export class MazeMenuScene extends GameScene3D {
 type WallEntry = { cell: number; object: THREE.Mesh }
 type Treasure = { id: number; cell: number; object: THREE.Group }
 
+function addCaveFog(
+  material: THREE.MeshStandardMaterial,
+  center: THREE.Vector3,
+  texture: THREE.DataTexture,
+  columns: number,
+  rows: number,
+) {
+  const enabled = { value: 1 }
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uMazeFogCenter = { value: center }
+    shader.uniforms.uMazeFogColor = { value: new THREE.Color(0x071017) }
+    shader.uniforms.uMazeExploredColor = { value: new THREE.Color(0x39464a) }
+    shader.uniforms.uMazeFogRadius = { value: FOG_RADIUS }
+    shader.uniforms.uMazeFogSoftness = { value: FOG_SOFTNESS }
+    shader.uniforms.uMazeVisibilityMap = { value: texture }
+    shader.uniforms.uMazeGridSize = { value: new THREE.Vector2(columns, rows) }
+    shader.uniforms.uMazeFogEnabled = enabled
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMazeWorldPosition;')
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvMazeWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+      )
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vMazeWorldPosition;\nuniform vec3 uMazeFogCenter;\nuniform vec3 uMazeFogColor;\nuniform vec3 uMazeExploredColor;\nuniform float uMazeFogRadius;\nuniform float uMazeFogSoftness;\nuniform sampler2D uMazeVisibilityMap;\nuniform vec2 uMazeGridSize;\nuniform float uMazeFogEnabled;',
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+if (uMazeFogEnabled > 0.5) {
+  vec2 mazeCell = floor((vMazeWorldPosition.xz + ${CELL_SIZE.toFixed(1)} * 0.5) / ${CELL_SIZE.toFixed(1)});
+  vec2 mazeUv = (clamp(mazeCell, vec2(0.0), uMazeGridSize - 1.0) + 0.5) / uMazeGridSize;
+  vec2 mazeState = texture2D(uMazeVisibilityMap, mazeUv).rg;
+  float mazeDistance = distance(vMazeWorldPosition.xz, uMazeFogCenter.xz);
+  float mazeRadial = 1.0 - smoothstep(uMazeFogRadius - uMazeFogSoftness, uMazeFogRadius + uMazeFogSoftness, mazeDistance);
+  vec3 mazeMemoryColor = mix(uMazeFogColor, uMazeExploredColor, mazeState.g);
+  diffuseColor.rgb = mix(mazeMemoryColor, diffuseColor.rgb, mazeState.r * mazeRadial);
+}`,
+      )
+  }
+  material.customProgramCacheKey = () => 'maze-runner-cave-visibility-v1'
+  return { enabled }
+}
+
 function addRadialFog(material: THREE.MeshStandardMaterial, center: THREE.Vector3) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uMazeFogCenter = { value: center }
@@ -275,13 +320,17 @@ export class MazeRunScene extends GameScene3D {
   private readonly markers: WallEntry[] = []
   private readonly treasures: Treasure[] = []
   private readonly exploredCells = new Set<number>()
+  private caveMesh?: THREE.Mesh
+  private caveVisibility?: THREE.DataTexture
+  private caveVisibilityData?: Uint8Array
+  private caveFogState?: { enabled: { value: number } }
   private readonly gateMeshes = new Map<number, THREE.Mesh>()
   private readonly collectedKeys = new Set<number>()
   private readonly fogCenter = new THREE.Vector3()
   private remaining = 0
   private currentCell = 0
   private movementMode: 'idle' | 'walk' | 'run' = 'idle'
-  private readonly cameraOffset = new THREE.Vector3(0, 9, 7)
+  private readonly cameraOffset = new THREE.Vector3(0, 5.2, 7)
   private fogRefreshElapsed = 0
   private elapsedSeconds = 0
   private statusMessage = ''
@@ -323,85 +372,37 @@ export class MazeRunScene extends GameScene3D {
     camera.position.copy(this.cameraOffset)
     camera.lookAt(0, 0.8, 0)
 
-    const floorMat = new THREE.MeshStandardMaterial({ color: 0x263840, roughness: 0.92 })
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x748078, roughness: 0.82 })
-    const wallNoise = createPerlin2D(() => 0.371)
-    const blockedFloorMat = new THREE.MeshStandardMaterial({ color: 0x080d11, roughness: 1 })
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0x87938a,
+      emissive: 0x111612,
+      roughness: 0.94,
+      side: THREE.DoubleSide,
+    })
     const exploredFloorMat = new THREE.MeshStandardMaterial({ color: 0x39464a, roughness: 1 })
     const exploredWallMat = new THREE.MeshStandardMaterial({ color: 0x505a5d, roughness: 1 })
     const exploredTreasureMat = new THREE.MeshStandardMaterial({ color: 0x77766a, roughness: 1 })
     const exploredGateMat = new THREE.MeshStandardMaterial({ color: 0x505a5d, roughness: 1 })
-    if (options.fog) {
-      addRadialFog(floorMat, this.fogCenter)
-      addRadialFog(wallMat, this.fogCenter)
-    }
+    this.caveVisibilityData = new Uint8Array(this.maze.cells.length * 4)
+    this.caveVisibility = new THREE.DataTexture(
+      this.caveVisibilityData,
+      this.maze.columns,
+      this.maze.rows,
+      THREE.RGBAFormat,
+    )
+    this.caveVisibility.magFilter = THREE.NearestFilter
+    this.caveVisibility.minFilter = THREE.NearestFilter
+    this.caveVisibility.generateMipmaps = false
+    this.caveVisibility.needsUpdate = true
+    this.caveFogState = addCaveFog(wallMat, this.fogCenter, this.caveVisibility, this.maze.columns, this.maze.rows)
+    this.caveMesh = createCaveSurface(this.maze, wallMat)
+    this.caveMesh.userData.baseMaterial = wallMat
+    this.third.scene.add(this.caveMesh)
     this.third.scene.userData.mazeExploredMaterials = {
       floor: exploredFloorMat,
       wall: exploredWallMat,
       treasure: exploredTreasureMat,
       gate: exploredGateMat,
     }
-    const floorGeometry = new THREE.BoxGeometry(PITCH, 0.12, PITCH)
-    const dirs: Array<{ d: Direction; dx: number; dz: number }> = [
-      { d: 'north', dx: 0, dz: -1 },
-      { d: 'east', dx: 1, dz: 0 },
-      { d: 'south', dx: 0, dz: 1 },
-      { d: 'west', dx: -1, dz: 0 },
-    ]
-    this.maze.cells.forEach((cell, index) => {
-      const x = cell.column * PITCH
-      const z = cell.row * PITCH
-      const floorMaterial = cell.blocked ? blockedFloorMat : floorMat
-      const floor = new THREE.Mesh(floorGeometry, floorMaterial)
-      floor.position.set(x, -0.08, z)
-      floor.receiveShadow = true
-      floor.userData.baseMaterial = floorMaterial
-      this.third.scene.add(floor)
-      this.floors.push({ cell: index, object: floor })
-      for (const { d, dx, dz } of dirs) {
-        const boundary =
-          d === 'east' || d === 'south' || (d === 'north' && cell.row === 0) || (d === 'west' && cell.column === 0)
-        if (!boundary) continue
-        const opening = cell.passages[d]
-        if (!cell.walls[d] && opening >= PITCH - 0.001) continue
-        const segmentLength = opening > 0 ? (PITCH - opening) / 2 : PITCH
-        const offsets = opening > 0 ? [-1, 1] : [0]
-        for (const sign of offsets) {
-          if (segmentLength < 0.02) continue
-          const offset = sign === 0 ? 0 : sign * (opening / 2 + segmentLength / 2)
-          const horizontal = d === 'north' || d === 'south'
-          const width = horizontal ? segmentLength + 0.04 : WALL_THICKNESS
-          const depth = horizontal ? WALL_THICKNESS : segmentLength + 0.04
-          const geometry = new RoundedBoxGeometry(width, WALL_HEIGHT, depth, 3, 0.09)
-          const mesh = new THREE.Mesh(geometry, wallMat)
-          mesh.position.set(
-            x + (dx * PITCH) / 2 + (horizontal ? offset : 0),
-            WALL_HEIGHT / 2 - 0.08,
-            z + (dz * PITCH) / 2 + (horizontal ? 0 : offset),
-          )
-          const positions = geometry.attributes.position
-          const normals = geometry.attributes.normal
-          for (let vertex = 0; vertex < positions.count; vertex++) {
-            const localX = positions.getX(vertex)
-            const localY = positions.getY(vertex)
-            const localZ = positions.getZ(vertex)
-            const roughness = wallNoise((mesh.position.x + localX) * 0.8, (mesh.position.z + localZ) * 0.8) * 0.035
-            positions.setXYZ(
-              vertex,
-              localX + normals.getX(vertex) * roughness,
-              localY + normals.getY(vertex) * roughness,
-              localZ + normals.getZ(vertex) * roughness,
-            )
-          }
-          positions.needsUpdate = true
-          geometry.computeVertexNormals()
-          mesh.castShadow = true
-          mesh.userData.baseMaterial = wallMat
-          this.third.scene.add(mesh)
-          this.walls.push({ cell: index, object: mesh })
-        }
-      }
-    })
     for (const gate of this.maze.gates) this.createGate(gate)
     const exitCell = this.maze.cells[this.maze.exit]!
     const exitPad = new THREE.Mesh(
@@ -629,12 +630,12 @@ export class MazeRunScene extends GameScene3D {
     })
     if (options.fog) addRadialFog(material, this.fogCenter)
     const geometry = horizontalOpening
-      ? new THREE.BoxGeometry(gate.openingWidth, WALL_HEIGHT * 0.88, WALL_THICKNESS * 1.2)
-      : new THREE.BoxGeometry(WALL_THICKNESS * 1.2, WALL_HEIGHT * 0.88, gate.openingWidth)
+      ? new THREE.BoxGeometry(gate.openingWidth, GATE_HEIGHT, WALL_THICKNESS * 1.2)
+      : new THREE.BoxGeometry(WALL_THICKNESS * 1.2, GATE_HEIGHT, gate.openingWidth)
     const mesh = new THREE.Mesh(geometry, material)
     mesh.position.set(
       cell.column * PITCH + (edge.dx * PITCH) / 2,
-      WALL_HEIGHT * 0.44 - 0.08,
+      GATE_HEIGHT / 2,
       cell.row * PITCH + (edge.dz * PITCH) / 2,
     )
     mesh.userData.baseMaterial = material
@@ -708,6 +709,8 @@ export class MazeRunScene extends GameScene3D {
 
   private refreshVisibility() {
     if (!options.fog) {
+      if (this.caveFogState) this.caveFogState.enabled.value = 0
+      if (this.caveMesh) this.caveMesh.visible = true
       for (const entry of [...this.walls, ...this.floors]) entry.object.visible = true
       for (const entry of this.markers) entry.object.visible = true
       for (const entry of [...this.walls, ...this.floors, ...this.markers]) {
@@ -733,6 +736,20 @@ export class MazeRunScene extends GameScene3D {
       FOG_SOFTNESS,
     )
     for (const cell of fog.newlyExplored) this.exploredCells.add(cell)
+    if (this.caveFogState && this.caveVisibility && this.caveVisibilityData) {
+      this.caveFogState.enabled.value = 1
+      if (this.caveMesh) this.caveMesh.visible = true
+      this.maze.cells.forEach((_, index) => {
+        const visible = fog.visible.has(index)
+        const explored = visible || this.exploredCells.has(index)
+        const pixel = index * 4
+        this.caveVisibilityData![pixel] = visible ? 255 : 0
+        this.caveVisibilityData![pixel + 1] = explored ? 255 : 0
+        this.caveVisibilityData![pixel + 2] = 0
+        this.caveVisibilityData![pixel + 3] = 255
+      })
+      this.caveVisibility.needsUpdate = true
+    }
     const exploredMaterials = this.third.scene.userData.mazeExploredMaterials as {
       floor: THREE.Material
       wall: THREE.Material

@@ -122,38 +122,163 @@ function carve(cells: MazeCell[], a: number, direction: Direction, b: number, wi
   cells[b]!.passages[opposite(direction)] = width
 }
 
-function treePathsFrom(cells: MazeCell[], start: number, rows: number, columns: number) {
-  const parent = new Int32Array(cells.length).fill(-2)
-  const distance = new Int32Array(cells.length).fill(-1)
-  parent[start] = -1
-  distance[start] = 0
-  const queue = [start]
-  for (let cursor = 0; cursor < queue.length; cursor++) {
-    const index = queue[cursor]!
+type RoomLink = { a: number; b: number; from: number; to: number; direction: Direction }
+
+function carveRoomGroups(
+  cells: MazeCell[],
+  rows: number,
+  columns: number,
+  random: () => number,
+  maximumRoomSize: number,
+) {
+  const rooms: MazeRoom[] = []
+  const unassigned = new Set(cells.flatMap((cell, index) => (cell.blocked ? [] : [index])))
+  while (unassigned.size) {
+    const available = [...unassigned]
+    const seed = available[Math.floor(random() * available.length)]!
+    const id = rooms.length
+    const desiredSize = Math.min([1, 2, 2, 3, 3, 4, 5][Math.floor(random() * 7)]!, maximumRoomSize)
+    const roomCells = [seed]
+    cells[seed]!.roomId = id
+    unassigned.delete(seed)
+    while (roomCells.length < desiredSize) {
+      const frontier = new Set<number>()
+      for (const index of roomCells) {
+        const cell = cells[index]!
+        for (const edge of directions) {
+          const row = cell.row + edge.row
+          const column = cell.column + edge.column
+          const candidate = row * columns + column
+          if (row >= 0 && row < rows && column >= 0 && column < columns && unassigned.has(candidate)) {
+            frontier.add(candidate)
+          }
+        }
+      }
+      if (!frontier.size) break
+      const candidates = [...frontier]
+      const next = candidates[Math.floor(random() * candidates.length)]!
+      cells[next]!.roomId = id
+      unassigned.delete(next)
+      roomCells.push(next)
+    }
+    const roomRows = roomCells.map((index) => cells[index]!.row)
+    const roomColumns = roomCells.map((index) => cells[index]!.column)
+    const top = Math.min(...roomRows)
+    const left = Math.min(...roomColumns)
+    const bottom = Math.max(...roomRows)
+    const right = Math.max(...roomColumns)
+    rooms.push({
+      id,
+      section: 0,
+      row: top,
+      column: left,
+      width: right - left + 1,
+      height: bottom - top + 1,
+      cells: roomCells,
+    })
+    for (const index of roomCells) {
+      const cell = cells[index]!
+      for (const edge of directions) {
+        const row = cell.row + edge.row
+        const column = cell.column + edge.column
+        const neighbor = row * columns + column
+        if (row >= 0 && row < rows && column >= 0 && column < columns && cells[neighbor]!.roomId === id) {
+          carve(cells, index, edge.direction, neighbor, CELL_SIZE)
+        }
+      }
+    }
+  }
+  return rooms
+}
+
+function roomConnections(rooms: MazeRoom[], cells: MazeCell[], rows: number, columns: number) {
+  const links = new Map<string, RoomLink>()
+  for (let index = 0; index < cells.length; index++) {
     const cell = cells[index]!
+    if (cell.blocked) continue
     for (const edge of directions) {
-      if (cell.walls[edge.direction]) continue
       const row = cell.row + edge.row
       const column = cell.column + edge.column
       if (row < 0 || row >= rows || column < 0 || column >= columns) continue
       const next = row * columns + column
-      if (!cells[next] || cells[next]!.blocked || parent[next] !== -2) continue
-      parent[next] = index
-      distance[next] = distance[index]! + 1
+      const other = cells[next]!
+      if (other.blocked || other.roomId === cell.roomId) continue
+      const low = Math.min(cell.roomId!, other.roomId!)
+      const high = Math.max(cell.roomId!, other.roomId!)
+      const key = `${low}:${high}`
+      if (!links.has(key)) {
+        links.set(key, {
+          a: cell.roomId!,
+          b: other.roomId!,
+          from: index,
+          to: next,
+          direction: edge.direction,
+        })
+      }
+    }
+  }
+  const adjacency = rooms.map(() => [] as RoomLink[])
+  for (const link of links.values()) {
+    adjacency[link.a]!.push(link)
+    adjacency[link.b]!.push(link)
+  }
+  return adjacency
+}
+
+function roomTreePath(adjacency: RoomLink[][], start: number, target: number) {
+  const parent = new Int32Array(adjacency.length).fill(-2)
+  const parentLink = new Array<RoomLink | undefined>(adjacency.length)
+  parent[start] = -1
+  const queue = [start]
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const room = queue[cursor]!
+    for (const link of adjacency[room]!) {
+      const next = link.a === room ? link.b : link.a
+      if (parent[next] !== -2) continue
+      parent[next] = room
+      parentLink[next] = link
       queue.push(next)
     }
   }
-  return { parent, distance }
-}
-
-function rebuildPath(start: number, target: number, parents: Int32Array) {
   const path = [target]
+  const links: RoomLink[] = []
   let cursor = target
-  while (cursor !== start) {
-    cursor = parents[cursor]!
+  while (cursor !== start && parent[cursor] !== -2) {
+    links.push(parentLink[cursor]!)
+    cursor = parent[cursor]!
     path.push(cursor)
   }
-  return path.reverse()
+  return { rooms: path.reverse(), links: links.reverse() }
+}
+
+function findRoomSpine(adjacency: RoomLink[][], edgeCount: number, random: () => number) {
+  if (!edgeCount) return undefined
+  for (const start of shuffle(
+    adjacency.map((_, index) => index),
+    random,
+  )) {
+    const rooms = [start]
+    const links: RoomLink[] = []
+    const used = new Set([start])
+    const search = (room: number): boolean => {
+      if (links.length === edgeCount) return true
+      const choices = shuffle(adjacency[room]!.slice(), random)
+      for (const link of choices) {
+        const next = link.a === room ? link.b : link.a
+        if (used.has(next)) continue
+        used.add(next)
+        rooms.push(next)
+        links.push(link)
+        if (search(next)) return true
+        links.pop()
+        rooms.pop()
+        used.delete(next)
+      }
+      return false
+    }
+    if (search(start)) return { rooms, links }
+  }
+  return undefined
 }
 
 function connectedComponents(cells: MazeCell[], rows: number, columns: number) {
@@ -182,99 +307,7 @@ function connectedComponents(cells: MazeCell[], rows: number, columns: number) {
   return component
 }
 
-function placeRooms(
-  maze: Maze,
-  random: () => number,
-  specialCells: Set<number>,
-  noise: (x: number, y: number) => number,
-) {
-  const rooms: MazeRoom[] = []
-  const used = new Set<number>()
-  const dimensions = shuffle(
-    [
-      [2, 2],
-      [3, 2],
-      [2, 3],
-      [3, 3],
-      [4, 2],
-      [2, 4],
-      [4, 3],
-      [3, 4],
-      [5, 3],
-      [3, 5],
-      [5, 4],
-      [4, 5],
-      [6, 4],
-      [4, 6],
-      [6, 6],
-    ] as Array<[number, number]>,
-    random,
-  )
-  const sectionIds = [...new Set(maze.cells.filter((cell) => !cell.blocked).map((cell) => cell.section))]
-  for (const section of sectionIds) {
-    const candidates: Array<{ row: number; column: number; width: number; height: number; cells: number[] }> = []
-    for (const [width, height] of dimensions) {
-      if (width > maze.columns || height > maze.rows) continue
-      for (let row = 0; row <= maze.rows - height; row++) {
-        for (let column = 0; column <= maze.columns - width; column++) {
-          // A noisy superellipse yields rounded, lobe-like room outlines. The
-          // coarse cell mask keeps the topology compatible with the grid walker.
-          const indexes: number[] = []
-          for (let localRow = 0; localRow < height; localRow++) {
-            for (let localColumn = 0; localColumn < width; localColumn++) {
-              const nx = ((localColumn + 0.5) / width) * 2 - 1
-              const ny = ((localRow + 0.5) / height) * 2 - 1
-              const edgeNoise = noise((column + localColumn) * 0.72, (row + localRow) * 0.72) * 0.18
-              if (Math.hypot(nx, ny) <= 1.18 + edgeNoise) {
-                indexes.push((row + localRow) * maze.columns + column + localColumn)
-              }
-            }
-          }
-          if (
-            indexes.some((index) => {
-              const cell = maze.cells[index]!
-              return cell.blocked || cell.section !== section || used.has(index) || specialCells.has(index)
-            })
-          ) {
-            continue
-          }
-          candidates.push({ row, column, width, height, cells: indexes })
-        }
-      }
-    }
-    if (!candidates.length) continue
-    const room = candidates[Math.floor(random() * candidates.length)]!
-    const id = rooms.length
-    for (const index of room.cells) {
-      maze.cells[index]!.roomId = id
-      used.add(index)
-    }
-    const roomCells = new Set(room.cells)
-    for (const index of room.cells) {
-      const { row, column } = maze.cells[index]!
-      const east = index + 1
-      const south = index + maze.columns
-      if (column < room.column + room.width - 1 && roomCells.has(east)) {
-        carve(maze.cells, index, 'east', east, CELL_SIZE)
-      }
-      if (row < room.row + room.height - 1 && roomCells.has(south)) {
-        carve(maze.cells, index, 'south', south, CELL_SIZE)
-      }
-    }
-    rooms.push({
-      id,
-      section,
-      row: room.row,
-      column: room.column,
-      width: room.width,
-      height: room.height,
-      cells: room.cells,
-    })
-  }
-  return rooms
-}
-
-/** Recursive backtracker with blocked cells, variable-width corridors, rooms, and sequential key gates. */
+/** Recursive backtracker over connected cave rooms with noisy connecting passages and sequential key gates. */
 export function generateMaze(
   rows: number,
   columns: number,
@@ -296,68 +329,104 @@ export function generateMaze(
     section: 0,
   }))
   const noise = createPerlin2D(random)
-  const startCandidates = cells.map((_, index) => index).filter((index) => !cells[index]!.blocked)
-  const start = startCandidates[Math.floor(random() * startCandidates.length)]!
-  const visited = new Set<number>([start])
-  const stack = [start]
+  const walkableCount = cells.length - blocked.size
+  const maximumRoomSize = clampInt(Math.floor(walkableCount / (keyCount + 2)), 1, 5)
+  const rooms = carveRoomGroups(cells, rows, columns, random, maximumRoomSize)
+  const roomEdges = roomConnections(rooms, cells, rows, columns)
+  const spine = findRoomSpine(roomEdges, keyCount, random)
+  const rootRoom = spine?.rooms[0] ?? Math.floor(random() * rooms.length)
+  const visitedRooms = new Set(spine?.rooms ?? [rootRoom])
+  const stack = [...visitedRooms]
+  const tree = rooms.map(() => [] as RoomLink[])
+  spine?.links.forEach((link, index) => {
+    const a = spine.rooms[index]!
+    const b = spine.rooms[index + 1]!
+    const edgeX = (cells[link.from]!.column + cells[link.to]!.column) / 2
+    const edgeY = (cells[link.from]!.row + cells[link.to]!.row) / 2
+    const widthIndex = clampInt(Math.floor((noise(edgeX * 0.55, edgeY * 0.55) + 1) * 1.5), 0, widths.length - 1)
+    carve(cells, link.from, link.direction, link.to, widths[widthIndex]!)
+    tree[a]!.push(link)
+    tree[b]!.push(link)
+  })
   while (stack.length) {
     const current = stack[stack.length - 1]!
-    const cell = cells[current]!
-    const neighbors = directions.flatMap((edge) => {
-      const row = cell.row + edge.row
-      const column = cell.column + edge.column
-      const index = row * columns + column
-      return row >= 0 && row < rows && column >= 0 && column < columns && !cells[index]!.blocked && !visited.has(index)
-        ? [{ ...edge, index }]
-        : []
+    const choices = roomEdges[current]!.filter((link) => {
+      const next = link.a === current ? link.b : link.a
+      return !visitedRooms.has(next)
     })
-    if (!neighbors.length) {
+    if (!choices.length) {
       stack.pop()
       continue
     }
-    const next = neighbors[Math.floor(random() * neighbors.length)]!
-    const edgeX = (cell.column + cells[next.index]!.column) / 2
-    const edgeY = (cell.row + cells[next.index]!.row) / 2
+    const link = choices[Math.floor(random() * choices.length)]!
+    const next = link.a === current ? link.b : link.a
+    const from = link.a === current ? link.from : link.to
+    const to = link.a === current ? link.to : link.from
+    const direction = link.a === current ? link.direction : opposite(link.direction)
+    const edgeX = (cells[from]!.column + cells[to]!.column) / 2
+    const edgeY = (cells[from]!.row + cells[to]!.row) / 2
     const widthIndex = clampInt(Math.floor((noise(edgeX * 0.55, edgeY * 0.55) + 1) * 1.5), 0, widths.length - 1)
-    carve(cells, current, next.direction, next.index, widths[widthIndex]!)
-    visited.add(next.index)
-    stack.push(next.index)
+    carve(cells, from, direction, to, widths[widthIndex]!)
+    tree[current]!.push(link)
+    tree[next]!.push(link)
+    visitedRooms.add(next)
+    stack.push(next)
   }
 
-  const pairs: Array<{ start: number; exit: number }> = []
-  let longest: { start: number; exit: number; distance: number } | undefined
-  for (const candidateStart of startCandidates) {
-    const paths = treePathsFrom(cells, candidateStart, rows, columns)
-    for (const candidateExit of startCandidates) {
-      const distance = paths.distance[candidateExit]!
-      if (distance < 1) continue
-      if (!longest || distance > longest.distance) longest = { start: candidateStart, exit: candidateExit, distance }
-      if (distance >= keyCount) pairs.push({ start: candidateStart, exit: candidateExit })
+  const endpointPairs: Array<{ startRoom: number; exitRoom: number }> = []
+  let longestDistance = -1
+  for (let startRoom = 0; startRoom < rooms.length; startRoom++) {
+    const distance = new Int32Array(rooms.length).fill(-1)
+    distance[startRoom] = 0
+    const queue = [startRoom]
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      const room = queue[cursor]!
+      for (const link of tree[room]!) {
+        const next = link.a === room ? link.b : link.a
+        if (distance[next] !== -1) continue
+        distance[next] = distance[room]! + 1
+        queue.push(next)
+      }
+    }
+    for (let exitRoom = startRoom + 1; exitRoom < rooms.length; exitRoom++) {
+      const length = distance[exitRoom]!
+      if (length < keyCount) continue
+      if (length > longestDistance) {
+        longestDistance = length
+        endpointPairs.length = 0
+      }
+      if (length === longestDistance) endpointPairs.push({ startRoom, exitRoom })
     }
   }
-  const endpoints = pairs.length ? pairs[Math.floor(random() * pairs.length)]! : longest!
-  const pathData = treePathsFrom(cells, endpoints.start, rows, columns)
-  const path = rebuildPath(endpoints.start, endpoints.exit, pathData.parent)
+  const endpoints = endpointPairs.length
+    ? endpointPairs[Math.floor(random() * endpointPairs.length)]!
+    : { startRoom: rootRoom, exitRoom: rootRoom }
+  const startCells = rooms[endpoints.startRoom]!.cells
+  const exitCells = rooms[endpoints.exitRoom]!.cells
+  const start = startCells[Math.floor(random() * startCells.length)]!
+  const exit = exitCells[Math.floor(random() * exitCells.length)]!
+  const path = roomTreePath(tree, endpoints.startRoom, endpoints.exitRoom)
   const gates: MazeGate[] = []
-  const gateCount = Math.min(keyCount, path.length - 1)
-  let previousEdge = -1
+  const gateCount = Math.min(keyCount, path.links.length)
+  const usedGateEdges = new Set<number>()
   for (let gateIndex = 1; gateIndex <= gateCount; gateIndex++) {
-    const edgeIndex = Math.max(previousEdge + 1, Math.floor((gateIndex * (path.length - 1)) / (gateCount + 1)))
-    previousEdge = edgeIndex
-    const from = path[edgeIndex]!
-    const to = path[edgeIndex + 1]!
-    const edge = directions.find((candidate) => {
-      const cell = cells[from]!
-      return cell.row + candidate.row === cells[to]!.row && cell.column + candidate.column === cells[to]!.column
-    })!
-    const openingWidth = cells[from]!.passages[edge.direction]
-    cells[from]!.walls[edge.direction] = true
-    cells[to]!.walls[edge.opposite] = true
-    gates.push({ id: gateIndex, keyId: gateIndex, from, to, direction: edge.direction, openingWidth, opened: false })
+    let edgeIndex = Math.floor((gateIndex * path.links.length) / (gateCount + 1))
+    while (usedGateEdges.has(edgeIndex)) edgeIndex++
+    usedGateEdges.add(edgeIndex)
+    const link = path.links[edgeIndex]!
+    const fromRoom = path.rooms[edgeIndex]!
+    const followsLink = link.a === fromRoom
+    const from = followsLink ? link.from : link.to
+    const to = followsLink ? link.to : link.from
+    const direction = followsLink ? link.direction : opposite(link.direction)
+    const openingWidth = cells[from]!.passages[direction]
+    cells[from]!.walls[direction] = true
+    cells[to]!.walls[opposite(direction)] = true
+    gates.push({ id: gateIndex, keyId: gateIndex, from, to, direction, openingWidth, opened: false })
   }
 
   const components = connectedComponents(cells, rows, columns)
-  const sectionByComponent = new Map<number, number>([[components[endpoints.start]!, 1]])
+  const sectionByComponent = new Map<number, number>([[components[start]!, 1]])
   for (let index = 0; index < gates.length; index++) {
     const gate = gates[index]!
     sectionByComponent.set(components[gate.to]!, index + 2)
@@ -375,15 +444,10 @@ export function generateMaze(
     const candidates = saferChoices.length ? saferChoices : sectionCells
     return { id: gate.keyId, cell: candidates[Math.floor(random() * candidates.length)]! }
   })
-  const specialCells = new Set([
-    endpoints.start,
-    endpoints.exit,
-    ...gates.flatMap((gate) => [gate.from, gate.to]),
-    ...keys.map((key) => key.cell),
-  ])
-  const maze: Maze = { rows, columns, cells, start: endpoints.start, exit: endpoints.exit, rooms: [], gates, keys }
-  maze.rooms = placeRooms(maze, random, specialCells, noise)
-  return maze
+  rooms.forEach((room) => {
+    room.section = cells[room.cells[0]!]!.section
+  })
+  return { rows, columns, cells, start, exit, rooms, gates, keys }
 }
 
 export function openMazeGate(maze: Maze, gateId: number) {
