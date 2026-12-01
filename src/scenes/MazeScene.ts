@@ -10,6 +10,8 @@ import { GameScene3D } from './GameScene3D'
 import { hideLoading, showLoading } from '../ui/loading'
 import { calculateFogCells } from '../maze/visibility'
 import { MazeTouchControls } from '../input/MazeTouchControls'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { createPerlin2D } from '../maze/noise'
 
 type Options = { rows: number; columns: number; blank: number; keys: number; fog: boolean }
 const PITCH = CELL_SIZE
@@ -323,6 +325,7 @@ export class MazeRunScene extends GameScene3D {
 
     const floorMat = new THREE.MeshStandardMaterial({ color: 0x263840, roughness: 0.92 })
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x748078, roughness: 0.82 })
+    const wallNoise = createPerlin2D(() => 0.371)
     const blockedFloorMat = new THREE.MeshStandardMaterial({ color: 0x080d11, roughness: 1 })
     const exploredFloorMat = new THREE.MeshStandardMaterial({ color: 0x39464a, roughness: 1 })
     const exploredWallMat = new THREE.MeshStandardMaterial({ color: 0x505a5d, roughness: 1 })
@@ -367,15 +370,31 @@ export class MazeRunScene extends GameScene3D {
           if (segmentLength < 0.02) continue
           const offset = sign === 0 ? 0 : sign * (opening / 2 + segmentLength / 2)
           const horizontal = d === 'north' || d === 'south'
-          const geometry = horizontal
-            ? new THREE.BoxGeometry(segmentLength + 0.04, WALL_HEIGHT, WALL_THICKNESS)
-            : new THREE.BoxGeometry(WALL_THICKNESS, WALL_HEIGHT, segmentLength + 0.04)
+          const width = horizontal ? segmentLength + 0.04 : WALL_THICKNESS
+          const depth = horizontal ? WALL_THICKNESS : segmentLength + 0.04
+          const geometry = new RoundedBoxGeometry(width, WALL_HEIGHT, depth, 3, 0.09)
           const mesh = new THREE.Mesh(geometry, wallMat)
           mesh.position.set(
             x + (dx * PITCH) / 2 + (horizontal ? offset : 0),
             WALL_HEIGHT / 2 - 0.08,
             z + (dz * PITCH) / 2 + (horizontal ? 0 : offset),
           )
+          const positions = geometry.attributes.position
+          const normals = geometry.attributes.normal
+          for (let vertex = 0; vertex < positions.count; vertex++) {
+            const localX = positions.getX(vertex)
+            const localY = positions.getY(vertex)
+            const localZ = positions.getZ(vertex)
+            const roughness = wallNoise((mesh.position.x + localX) * 0.8, (mesh.position.z + localZ) * 0.8) * 0.035
+            positions.setXYZ(
+              vertex,
+              localX + normals.getX(vertex) * roughness,
+              localY + normals.getY(vertex) * roughness,
+              localZ + normals.getZ(vertex) * roughness,
+            )
+          }
+          positions.needsUpdate = true
+          geometry.computeVertexNormals()
           mesh.castShadow = true
           mesh.userData.baseMaterial = wallMat
           this.third.scene.add(mesh)
@@ -412,7 +431,11 @@ export class MazeRunScene extends GameScene3D {
     player.playIdle()
     this.player = player
     if (options.touch) {
-      this.touch = new MazeTouchControls(this, () => this.tryOpenNearbyGate(), () => this.scene.start('menu'))
+      this.touch = new MazeTouchControls(
+        this,
+        () => this.tryOpenNearbyGate(),
+        () => this.scene.start('menu'),
+      )
     }
     const ladder = ladderAsset.scene.clone(true)
     ladder.scale.setScalar(1.8)

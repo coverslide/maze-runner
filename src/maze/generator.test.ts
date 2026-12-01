@@ -9,6 +9,11 @@ const seededRandom = () => {
   }
 }
 
+const randomForSeed = (seed: number) => () => {
+  seed = (seed * 1664525 + 1013904223) >>> 0
+  return seed / 0x100000000
+}
+
 describe('recursive-backtracker maze generation', () => {
   it('keeps blocked cells walled off and randomizes start and exit inside walkable space', () => {
     const maze = generateMaze(10, 12, 20, seededRandom(), 3)
@@ -49,5 +54,22 @@ describe('recursive-backtracker maze generation', () => {
     expect(new Set(passages).size).toBeGreaterThan(1)
     expect(maze.rooms.length).toBeGreaterThan(0)
     expect(maze.rooms.some((room) => room.width > 1 && room.height > 1)).toBe(true)
+  })
+
+  it('keeps every key reachable in order across varied organic layouts', () => {
+    for (let seed = 1; seed <= 24; seed++) {
+      const maze = generateMaze(9, 13, 20, randomForSeed(seed), 5)
+      expect(maze.keys).toHaveLength(5)
+      let reached = reachableCells(maze)
+      for (const gate of maze.gates) {
+        const key = maze.keys.find((candidate) => candidate.id === gate.keyId)!
+        expect(reached.has(key.cell), `seed ${seed}, key ${key.id}`).toBe(true)
+        expect(reached.has(gate.from), `seed ${seed}, gate ${gate.id}`).toBe(true)
+        expect(reached.has(gate.to), `seed ${seed}, gate ${gate.id}`).toBe(false)
+        openMazeGate(maze, gate.id)
+        reached = reachableCells(maze)
+      }
+      expect(reached.has(maze.exit), `seed ${seed}, exit`).toBe(true)
+    }
   })
 })

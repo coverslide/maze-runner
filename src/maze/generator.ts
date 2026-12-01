@@ -1,4 +1,5 @@
 import { CELL_SIZE } from './movement'
+import { createPerlin2D } from './noise'
 
 export type Direction = 'north' | 'east' | 'south' | 'west'
 export type Walls = Record<Direction, boolean>
@@ -181,7 +182,12 @@ function connectedComponents(cells: MazeCell[], rows: number, columns: number) {
   return component
 }
 
-function placeRooms(maze: Maze, random: () => number, specialCells: Set<number>) {
+function placeRooms(
+  maze: Maze,
+  random: () => number,
+  specialCells: Set<number>,
+  noise: (x: number, y: number) => number,
+) {
   const rooms: MazeRoom[] = []
   const used = new Set<number>()
   const dimensions = shuffle(
@@ -194,6 +200,13 @@ function placeRooms(maze: Maze, random: () => number, specialCells: Set<number>)
       [2, 4],
       [4, 3],
       [3, 4],
+      [5, 3],
+      [3, 5],
+      [5, 4],
+      [4, 5],
+      [6, 4],
+      [4, 6],
+      [6, 6],
     ] as Array<[number, number]>,
     random,
   )
@@ -204,11 +217,19 @@ function placeRooms(maze: Maze, random: () => number, specialCells: Set<number>)
       if (width > maze.columns || height > maze.rows) continue
       for (let row = 0; row <= maze.rows - height; row++) {
         for (let column = 0; column <= maze.columns - width; column++) {
-          const indexes = Array.from({ length: width * height }, (_, offset) => {
-            const roomRow = row + Math.floor(offset / width)
-            const roomColumn = column + (offset % width)
-            return roomRow * maze.columns + roomColumn
-          })
+          // A noisy superellipse yields rounded, lobe-like room outlines. The
+          // coarse cell mask keeps the topology compatible with the grid walker.
+          const indexes: number[] = []
+          for (let localRow = 0; localRow < height; localRow++) {
+            for (let localColumn = 0; localColumn < width; localColumn++) {
+              const nx = ((localColumn + 0.5) / width) * 2 - 1
+              const ny = ((localRow + 0.5) / height) * 2 - 1
+              const edgeNoise = noise((column + localColumn) * 0.72, (row + localRow) * 0.72) * 0.18
+              if (Math.hypot(nx, ny) <= 1.18 + edgeNoise) {
+                indexes.push((row + localRow) * maze.columns + column + localColumn)
+              }
+            }
+          }
           if (
             indexes.some((index) => {
               const cell = maze.cells[index]!
@@ -228,11 +249,16 @@ function placeRooms(maze: Maze, random: () => number, specialCells: Set<number>)
       maze.cells[index]!.roomId = id
       used.add(index)
     }
-    for (let row = room.row; row < room.row + room.height; row++) {
-      for (let column = room.column; column < room.column + room.width; column++) {
-        const index = row * maze.columns + column
-        if (column < room.column + room.width - 1) carve(maze.cells, index, 'east', index + 1, CELL_SIZE)
-        if (row < room.row + room.height - 1) carve(maze.cells, index, 'south', index + maze.columns, CELL_SIZE)
+    const roomCells = new Set(room.cells)
+    for (const index of room.cells) {
+      const { row, column } = maze.cells[index]!
+      const east = index + 1
+      const south = index + maze.columns
+      if (column < room.column + room.width - 1 && roomCells.has(east)) {
+        carve(maze.cells, index, 'east', east, CELL_SIZE)
+      }
+      if (row < room.row + room.height - 1 && roomCells.has(south)) {
+        carve(maze.cells, index, 'south', south, CELL_SIZE)
       }
     }
     rooms.push({
@@ -269,6 +295,7 @@ export function generateMaze(
     blocked: blocked.has(index),
     section: 0,
   }))
+  const noise = createPerlin2D(random)
   const startCandidates = cells.map((_, index) => index).filter((index) => !cells[index]!.blocked)
   const start = startCandidates[Math.floor(random() * startCandidates.length)]!
   const visited = new Set<number>([start])
@@ -289,7 +316,10 @@ export function generateMaze(
       continue
     }
     const next = neighbors[Math.floor(random() * neighbors.length)]!
-    carve(cells, current, next.direction, next.index, widths[Math.floor(random() * widths.length)]!)
+    const edgeX = (cell.column + cells[next.index]!.column) / 2
+    const edgeY = (cell.row + cells[next.index]!.row) / 2
+    const widthIndex = clampInt(Math.floor((noise(edgeX * 0.55, edgeY * 0.55) + 1) * 1.5), 0, widths.length - 1)
+    carve(cells, current, next.direction, next.index, widths[widthIndex]!)
     visited.add(next.index)
     stack.push(next.index)
   }
@@ -352,7 +382,7 @@ export function generateMaze(
     ...keys.map((key) => key.cell),
   ])
   const maze: Maze = { rows, columns, cells, start: endpoints.start, exit: endpoints.exit, rooms: [], gates, keys }
-  maze.rooms = placeRooms(maze, random, specialCells)
+  maze.rooms = placeRooms(maze, random, specialCells, noise)
   return maze
 }
 

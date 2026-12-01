@@ -13,7 +13,7 @@ test('options menu starts a maze and Escape returns to the menu', async ({ page 
 
   const bounds = await canvas.boundingBox()
   expect(bounds).not.toBeNull()
-  await page.mouse.click(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height * 0.695)
+  await page.mouse.click(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height * 0.73)
   await expect(page.locator('#loading-screen')).toHaveAttribute('aria-hidden', 'false', { timeout: 10_000 })
   await expect(page.locator('#loading-screen')).toHaveAttribute('aria-hidden', 'true', { timeout: 60_000 })
 
