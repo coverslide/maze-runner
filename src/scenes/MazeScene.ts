@@ -394,8 +394,8 @@ export class MazeRunScene extends GameScene3D {
     player.groundOnOrigin(1.6)
     const startCell = this.maze.cells[this.maze.start]!
     player.position.set(startCell.column * CELL_SIZE, CAVE_FLOOR_HEIGHT, startCell.row * CELL_SIZE)
-    const playerLight = new THREE.PointLight(0xffffff, 8, 16, 2)
-    playerLight.position.set(0, 1.9, 0)
+    const playerLight = new THREE.PointLight(0xffffff, 28, 24, 2)
+    playerLight.position.set(0, 2.15, -0.9)
     playerLight.castShadow = false
     player.container.add(playerLight)
     player.addToScene()

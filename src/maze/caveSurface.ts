@@ -21,11 +21,14 @@ export function createCaveSurface(maze: Maze, material: THREE.Material) {
   const halfWidth = bounds.halfWidth + FIELD_MARGIN
   const halfDepth = bounds.halfDepth + FIELD_MARGIN
   const resolution = Math.min(160, Math.max(80, Math.ceil(Math.max(halfWidth, halfDepth) * 3.3)))
+  // Cave interiors add substantially more triangles than the prism's exterior;
+  // scale the MarchingCubes buffers with the field or update() truncates the mesh.
+  const maxPolyCount = Math.max(180_000, Math.ceil(resolution * resolution * 24))
   const caveBump = (point: { x: number; y: number; z: number }) =>
     noise(point.x * 0.62, point.y * 0.62, point.z * 0.62) * 0.2 +
     noise(point.x * 1.31 + 7.3, point.y * 1.31, point.z * 1.31 - 4.1) * 0.07
 
-  const surface = new MarchingCubes(resolution, material, false, false, 180_000) as MarchingCubes & {
+  const surface = new MarchingCubes(resolution, material, false, false, maxPolyCount) as MarchingCubes & {
     field: Float32Array
     isolation: number
     blur(intensity?: number): void
