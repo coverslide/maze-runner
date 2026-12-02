@@ -1,15 +1,17 @@
 import { drawPanel, drawText } from '@coverslide/enable3d-canvasui'
 import { THREE } from '@enable3d/phaser-extension'
 import { CanvasUi, canvasUiOptions, type UiButton, type UiFrame } from '../ui/CanvasUi'
-import { createStarterCaveMap, isCavePositionWalkable } from '../maze/caveMap'
+import { createStarterCaveMap } from '../maze/caveMap'
 import type { Maze } from '../maze/generator'
-import { CELL_SIZE, PLAYER_RADIUS, WALL_THICKNESS, movePlayer } from '../maze/movement'
+import { CELL_SIZE, PLAYER_RADIUS } from '../maze/movement'
+import { moveCavePlayer } from '../maze/caveMovement'
 import { PlayerBase } from '../entities/PlayerBase'
 import { getPlayerCharacter } from '../players/characters'
 import { GameScene3D } from './GameScene3D'
 import { hideLoading, showLoading } from '../ui/loading'
 import { calculateFogCells } from '../maze/visibility'
 import { MazeTouchControls } from '../input/MazeTouchControls'
+import { CAVE_FLOOR_HEIGHT } from '../maze/caveGeometry'
 import { createCaveSurface } from '../maze/caveSurface'
 
 type Options = { fog: boolean; touch: boolean }
@@ -121,7 +123,7 @@ export class MazeMenuScene extends GameScene3D {
     )
     drawText(
       ctx,
-      'A fixed 3×3 cave carved from solid rock',
+      'An open-top 3×3 cave carved from deep solid rock',
       { x: left + 24, y: top + 82, width: panelWidth - 48, height: 28 },
       {
         color: '#a9bac1',
@@ -131,7 +133,7 @@ export class MazeMenuScene extends GameScene3D {
     )
     drawText(
       ctx,
-      'Four solid divider columns and four cross-bands',
+      'Thick unbroken floor • tall walls • no ceiling',
       { x: left + 24, y: top + 112, width: panelWidth - 48, height: 28 },
       {
         color: '#91a1a8',
@@ -271,7 +273,7 @@ export class MazeRunScene extends GameScene3D {
   private readonly fogCenter = new THREE.Vector3()
   private currentCell = 4
   private movementMode: 'idle' | 'walk' | 'run' = 'idle'
-  private readonly cameraOffset = new THREE.Vector3(0, 2.5, 4)
+  private readonly cameraOffset = new THREE.Vector3(1.5, 7.2, 6.5)
   private fogRefreshElapsed = 0
   private touch?: MazeTouchControls
 
@@ -324,7 +326,7 @@ export class MazeRunScene extends GameScene3D {
     const player = await PlayerBase.loadCharacter(this, getPlayerCharacter('male'))
     player.groundOnOrigin(1.6)
     const startCell = this.maze.cells[this.maze.start]!
-    player.position.set(startCell.column * CELL_SIZE, 0, startCell.row * CELL_SIZE)
+    player.position.set(startCell.column * CELL_SIZE, CAVE_FLOOR_HEIGHT, startCell.row * CELL_SIZE)
     player.addToScene()
     player.facePoint(player.position.x, player.position.z - 1)
     player.playIdle()
@@ -335,7 +337,7 @@ export class MazeRunScene extends GameScene3D {
     this.fogCenter.copy(player.position)
     this.refreshVisibility()
     camera.position.copy(player.position).add(this.cameraOffset)
-    camera.lookAt(player.position.x, 0.8, player.position.z)
+    camera.lookAt(player.position.x, player.position.y + 0.9, player.position.z)
     hideLoading()
   }
 
@@ -372,22 +374,14 @@ export class MazeRunScene extends GameScene3D {
       const directionZ = inputZ / magnitude
       const walk = Boolean(keys?.addKey('SHIFT')?.isDown)
       const speed = walk ? WALK_SPEED : RUN_SPEED
-      const position = { x: player.position.x, z: player.position.z }
       const stepX = directionX * strength * speed * Math.min(delta / 1000, 0.05)
       const stepZ = directionZ * strength * speed * Math.min(delta / 1000, 0.05)
-      const moved = movePlayer(this.maze, position, { x: stepX, z: stepZ }, PLAYER_RADIUS, WALL_THICKNESS)
-      if (!isCavePositionWalkable(moved.position.x, moved.position.z, PLAYER_RADIUS)) {
-        const slideX = movePlayer(this.maze, position, { x: stepX, z: 0 }, PLAYER_RADIUS, WALL_THICKNESS)
-        const slideZ = movePlayer(this.maze, position, { x: 0, z: stepZ }, PLAYER_RADIUS, WALL_THICKNESS)
-        if (isCavePositionWalkable(slideX.position.x, slideX.position.z, PLAYER_RADIUS)) {
-          moved.position.x = slideX.position.x
-          moved.cell = slideX.cell
-        }
-        if (isCavePositionWalkable(moved.position.x, slideZ.position.z, PLAYER_RADIUS)) {
-          moved.position.z = slideZ.position.z
-          moved.cell = slideZ.cell
-        }
-      }
+      const moved = moveCavePlayer(
+        this.maze,
+        { x: player.position.x, z: player.position.z },
+        { x: stepX, z: stepZ },
+        PLAYER_RADIUS,
+      )
       player.position.set(moved.position.x, player.position.y, moved.position.z)
       this.fogCenter.copy(player.position)
       player.facePoint(moved.position.x + directionX, moved.position.z + directionZ)
@@ -405,7 +399,7 @@ export class MazeRunScene extends GameScene3D {
     const targetCamera = player.position.clone().add(this.cameraOffset)
     const follow = 1 - Math.exp(-Math.min(delta, 100) / 140)
     this.third.camera.position.lerp(targetCamera, follow)
-    this.third.camera.lookAt(player.position.x, 0.8, player.position.z)
+    this.third.camera.lookAt(player.position.x, player.position.y + 0.9, player.position.z)
   }
 
   private setMovementMode(mode: 'idle' | 'walk' | 'run') {

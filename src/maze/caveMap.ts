@@ -5,6 +5,7 @@ export const CAVE_GRID_SIZE = 3
 export const CAVE_PASSAGE_WIDTH = CELL_SIZE * 0.46
 export const CAVE_ROOM_RADIUS = CELL_SIZE * 0.43
 export const CAVE_TUNNEL_RADIUS = 1.35
+export const CAVE_NOISE_MARGIN = 0.3
 
 /** Fixed 3×3 chamber lattice for the first cave-carving prototype. */
 export function createStarterCaveMap(): Maze {
@@ -53,29 +54,32 @@ export function createStarterCaveMap(): Maze {
   }
 }
 
-/** Ground-plane clearance for the chamber and sphere-carved connector network. */
-export function isCavePositionWalkable(x: number, z: number, playerRadius = 0.45) {
-  const roomRadius = CAVE_ROOM_RADIUS - playerRadius
+/** Signed distance to the union of cave rooms and connector centerlines. */
+export function distanceToCaveFootprint(x: number, z: number) {
+  let distance = Number.POSITIVE_INFINITY
   for (let row = 0; row < CAVE_GRID_SIZE; row++) {
     for (let column = 0; column < CAVE_GRID_SIZE; column++) {
       const centerX = column * CELL_SIZE
       const centerZ = row * CELL_SIZE
-      if (Math.hypot(x - centerX, z - centerZ) <= roomRadius) return true
-      if (
-        column < CAVE_GRID_SIZE - 1 &&
-        distanceToSegment(x, z, centerX, centerZ, centerX + CELL_SIZE, centerZ) <=
-          CAVE_TUNNEL_RADIUS - 0.3 - playerRadius
-      )
-        return true
-      if (
-        row < CAVE_GRID_SIZE - 1 &&
-        distanceToSegment(x, z, centerX, centerZ, centerX, centerZ + CELL_SIZE) <=
-          CAVE_TUNNEL_RADIUS - 0.3 - playerRadius
-      )
-        return true
+      distance = Math.min(distance, Math.hypot(x - centerX, z - centerZ) - CAVE_ROOM_RADIUS)
+      if (column < CAVE_GRID_SIZE - 1) {
+        const eastDistance =
+          distanceToSegment(x, z, centerX, centerZ, centerX + CELL_SIZE, centerZ) - CAVE_TUNNEL_RADIUS
+        distance = Math.min(distance, eastDistance)
+      }
+      if (row < CAVE_GRID_SIZE - 1) {
+        const southDistance =
+          distanceToSegment(x, z, centerX, centerZ, centerX, centerZ + CELL_SIZE) - CAVE_TUNNEL_RADIUS
+        distance = Math.min(distance, southDistance)
+      }
     }
   }
-  return false
+  return distance
+}
+
+/** Ground-plane clearance includes player size and the maximum wall roughness. */
+export function isCavePositionWalkable(x: number, z: number, playerRadius = 0.45) {
+  return distanceToCaveFootprint(x, z) <= -(playerRadius + CAVE_NOISE_MARGIN)
 }
 
 function distanceToSegment(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
