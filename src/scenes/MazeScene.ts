@@ -11,7 +11,7 @@ import { GameScene3D } from './GameScene3D'
 import { hideLoading, showLoading } from '../ui/loading'
 import { calculateFogCells } from '../maze/visibility'
 import { MazeTouchControls } from '../input/MazeTouchControls'
-import { CAVE_FLOOR_HEIGHT } from '../maze/caveGeometry'
+import { CAVE_FLOOR_HEIGHT, CAVE_WALL_TOP } from '../maze/caveGeometry'
 import { createCaveSurface } from '../maze/caveSurface'
 
 type Options = { fog: boolean; touch: boolean }
@@ -19,6 +19,7 @@ const WALK_SPEED = 2.1
 const RUN_SPEED = 4.2
 const FOG_RADIUS = 7.5
 const FOG_SOFTNESS = 2.5
+const CAMERA_WALL_CLEARANCE = 3.5
 
 function initialTouchControls() {
   try {
@@ -133,7 +134,7 @@ export class MazeMenuScene extends GameScene3D {
     )
     drawText(
       ctx,
-      'Thick unbroken floor • tall walls • no ceiling',
+      'Thick floor • half-height walls • open sky',
       { x: left + 24, y: top + 112, width: panelWidth - 48, height: 28 },
       {
         color: '#91a1a8',
@@ -273,7 +274,9 @@ export class MazeRunScene extends GameScene3D {
   private readonly fogCenter = new THREE.Vector3()
   private currentCell = 4
   private movementMode: 'idle' | 'walk' | 'run' = 'idle'
-  private readonly cameraOffset = new THREE.Vector3(1.5, 7.2, 6.5)
+  // Keep the camera above every wall cap so it cannot cross rock or look up
+  // through the character from underneath.
+  private readonly cameraOffset = new THREE.Vector3(1.5, CAVE_WALL_TOP - CAVE_FLOOR_HEIGHT + CAMERA_WALL_CLEARANCE, 6.5)
   private fogRefreshElapsed = 0
   private touch?: MazeTouchControls
 

@@ -1,7 +1,7 @@
 import { THREE } from '@enable3d/phaser-extension'
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js'
 import { CAVE_GRID_SIZE } from './caveMap'
-import { caveSolidDistance } from './caveGeometry'
+import { caveSolidDistance, CAVE_WALL_TOP } from './caveGeometry'
 import { CELL_SIZE } from './movement'
 import { createPerlin3D } from './noise'
 
@@ -9,8 +9,7 @@ const RESOLUTION = 80
 const ISOLATION = 80
 const WALL_BLOCK_HALF_EXTENT = CELL_SIZE * 1.8
 const FIELD_BOTTOM = -4.2
-const WALL_TOP = 5.8
-const FIELD_TOP = WALL_TOP + 1
+const FIELD_TOP = CAVE_WALL_TOP + 1
 
 /** Extruded, open-top carve from a deep solid block; the uncut base is the floor. */
 export function createCaveSurface(material: THREE.Material) {

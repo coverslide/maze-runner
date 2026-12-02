@@ -2,8 +2,8 @@ import { CAVE_GRID_SIZE, distanceToCaveFootprint } from './caveMap'
 import { CELL_SIZE } from './movement'
 
 const WALL_BLOCK_HALF_EXTENT = CELL_SIZE * 1.8
-const WALL_TOP = 5.8
 const BLOCK_BOTTOM = -3.2
+export const CAVE_WALL_TOP = 3
 export const CAVE_FLOOR_HEIGHT = 0.2
 
 type CavePoint3 = { x: number; y: number; z: number }
@@ -18,8 +18,8 @@ function boxDistance(point: CavePoint3, center: CavePoint3, half: CavePoint3) {
 /** Negative is solid rock, positive is carved air. */
 export function caveSolidDistance(point: CavePoint3, noiseOffset = 0) {
   const centerX = ((CAVE_GRID_SIZE - 1) * CELL_SIZE) / 2
-  const blockCenterY = (WALL_TOP + BLOCK_BOTTOM) / 2
-  const blockHalfY = (WALL_TOP - BLOCK_BOTTOM) / 2
+  const blockCenterY = (CAVE_WALL_TOP + BLOCK_BOTTOM) / 2
+  const blockHalfY = (CAVE_WALL_TOP - BLOCK_BOTTOM) / 2
   const block = boxDistance(
     point,
     { x: centerX, y: blockCenterY, z: centerX },
