@@ -1,10 +1,11 @@
-import { isCavePositionWalkable } from './caveMap'
+import { isCavePositionWalkable, type CaveFootprint } from './caveMap'
 import { movePlayer, PLAYER_RADIUS, WALL_THICKNESS, type Position2D } from './movement'
 import type { Maze } from './generator'
 
 /** Apply collision-aware steps against both the grid links and carved cave boundary. */
 export function moveCavePlayer(
   maze: Maze,
+  footprint: CaveFootprint,
   position: Position2D,
   delta: Position2D,
   radius = PLAYER_RADIUS,
@@ -17,19 +18,19 @@ export function moveCavePlayer(
 
   for (let index = 0; index < steps; index++) {
     const direct = movePlayer(maze, current, step, radius, wallThickness)
-    if (isCavePositionWalkable(direct.position.x, direct.position.z, radius)) {
+    if (isCavePositionWalkable(footprint, direct.position.x, direct.position.z, radius)) {
       current = direct.position
       cell = direct.cell
       continue
     }
 
     const slideX = movePlayer(maze, current, { x: step.x, z: 0 }, radius, wallThickness)
-    if (isCavePositionWalkable(slideX.position.x, slideX.position.z, radius)) {
+    if (isCavePositionWalkable(footprint, slideX.position.x, slideX.position.z, radius)) {
       current = slideX.position
       cell = slideX.cell
     }
     const slideZ = movePlayer(maze, current, { x: 0, z: step.z }, radius, wallThickness)
-    if (isCavePositionWalkable(slideZ.position.x, slideZ.position.z, radius)) {
+    if (isCavePositionWalkable(footprint, slideZ.position.x, slideZ.position.z, radius)) {
       current = slideZ.position
       cell = slideZ.cell
     }

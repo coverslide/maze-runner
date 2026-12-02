@@ -1,13 +1,119 @@
 import { CELL_SIZE } from './movement'
 import type { Maze } from './generator'
 
+/** Kept as a convenient deterministic fixture for geometry and movement tests. */
 export const CAVE_GRID_SIZE = 3
-export const CAVE_PASSAGE_WIDTH = CELL_SIZE * 0.46
 export const CAVE_ROOM_RADIUS = CELL_SIZE * 0.43
 export const CAVE_TUNNEL_RADIUS = 1.35
 export const CAVE_NOISE_MARGIN = 0.3
+const CAVE_OUTER_WALL = 1.5
 
-/** Fixed 3×3 chamber lattice for the first cave-carving prototype. */
+export interface CaveFootprint {
+  rows: number
+  columns: number
+  rooms: Array<number | undefined>
+  eastPassages: number[]
+  southPassages: number[]
+}
+
+export interface CavePrismBounds {
+  centerX: number
+  centerZ: number
+  halfWidth: number
+  halfDepth: number
+}
+
+/** Convert generated room cells and open links into the cave's shared carving/collision mask. */
+export function createCaveFootprint(maze: Maze): CaveFootprint {
+  const rooms = maze.cells.map((cell) => (cell.blocked ? undefined : CAVE_ROOM_RADIUS))
+  const eastPassages = new Array<number>(maze.cells.length).fill(0)
+  const southPassages = new Array<number>(maze.cells.length).fill(0)
+  for (const [index, cell] of maze.cells.entries()) {
+    if (cell.blocked) continue
+    if (cell.column < maze.columns - 1) {
+      const neighbor = maze.cells[index + 1]!
+      if (!neighbor.blocked && cell.passages.east > 0) {
+        eastPassages[index] = Math.min(CELL_SIZE * 0.4, Math.max(CAVE_TUNNEL_RADIUS, cell.passages.east / 2))
+      }
+    }
+    if (cell.row < maze.rows - 1) {
+      const neighbor = maze.cells[index + maze.columns]!
+      if (!neighbor.blocked && cell.passages.south > 0) {
+        southPassages[index] = Math.min(CELL_SIZE * 0.4, Math.max(CAVE_TUNNEL_RADIUS, cell.passages.south / 2))
+      }
+    }
+  }
+  return { rows: maze.rows, columns: maze.columns, rooms, eastPassages, southPassages }
+}
+
+/** Bounding prism encloses the grid plus a thick exterior wall on every side. */
+export function getCavePrismBounds(maze: Maze): CavePrismBounds {
+  return {
+    centerX: ((maze.columns - 1) * CELL_SIZE) / 2,
+    centerZ: ((maze.rows - 1) * CELL_SIZE) / 2,
+    halfWidth: (maze.columns * CELL_SIZE) / 2 + CAVE_OUTER_WALL,
+    halfDepth: (maze.rows * CELL_SIZE) / 2 + CAVE_OUTER_WALL,
+  }
+}
+
+/** Signed distance to the union of generated chamber blobs and passage centerlines. */
+export function distanceToCaveFootprint(x: number, z: number, footprint: CaveFootprint) {
+  let distance = Number.POSITIVE_INFINITY
+  const column = Math.round(x / CELL_SIZE)
+  const row = Math.round(z / CELL_SIZE)
+  for (let rowOffset = -1; rowOffset <= 1; rowOffset++) {
+    const candidateRow = row + rowOffset
+    if (candidateRow < 0 || candidateRow >= footprint.rows) continue
+    for (let columnOffset = -1; columnOffset <= 1; columnOffset++) {
+      const candidateColumn = column + columnOffset
+      if (candidateColumn < 0 || candidateColumn >= footprint.columns) continue
+      const index = candidateRow * footprint.columns + candidateColumn
+      const roomRadius = footprint.rooms[index]
+      if (roomRadius !== undefined) {
+        distance = Math.min(
+          distance,
+          Math.hypot(x - candidateColumn * CELL_SIZE, z - candidateRow * CELL_SIZE) - roomRadius,
+        )
+      }
+      const eastRadius = footprint.eastPassages[index]!
+      if (eastRadius > 0) {
+        distance = Math.min(
+          distance,
+          distanceToSegment(
+            x,
+            z,
+            candidateColumn * CELL_SIZE,
+            candidateRow * CELL_SIZE,
+            (candidateColumn + 1) * CELL_SIZE,
+            candidateRow * CELL_SIZE,
+          ) - eastRadius,
+        )
+      }
+      const southRadius = footprint.southPassages[index]!
+      if (southRadius > 0) {
+        distance = Math.min(
+          distance,
+          distanceToSegment(
+            x,
+            z,
+            candidateColumn * CELL_SIZE,
+            candidateRow * CELL_SIZE,
+            candidateColumn * CELL_SIZE,
+            (candidateRow + 1) * CELL_SIZE,
+          ) - southRadius,
+        )
+      }
+    }
+  }
+  return distance
+}
+
+/** Ground-plane clearance includes player size and the maximum wall roughness. */
+export function isCavePositionWalkable(footprint: CaveFootprint, x: number, z: number, playerRadius = 0.45) {
+  return distanceToCaveFootprint(x, z, footprint) <= -(playerRadius + CAVE_NOISE_MARGIN)
+}
+
+/** Full 3×3 map used by geometry and collision unit tests. */
 export function createStarterCaveMap(): Maze {
   const cells: Maze['cells'] = Array.from({ length: CAVE_GRID_SIZE * CAVE_GRID_SIZE }, (_, index) => ({
     row: Math.floor(index / CAVE_GRID_SIZE),
@@ -18,20 +124,22 @@ export function createStarterCaveMap(): Maze {
     section: 1,
     roomId: index,
   }))
-  const links: Array<[number, number, 'east' | 'south']> = []
   for (let row = 0; row < CAVE_GRID_SIZE; row++) {
     for (let column = 0; column < CAVE_GRID_SIZE; column++) {
-      const cell = row * CAVE_GRID_SIZE + column
-      if (column < CAVE_GRID_SIZE - 1) links.push([cell, cell + 1, 'east'])
-      if (row < CAVE_GRID_SIZE - 1) links.push([cell, cell + CAVE_GRID_SIZE, 'south'])
+      const index = row * CAVE_GRID_SIZE + column
+      if (column < CAVE_GRID_SIZE - 1) {
+        cells[index]!.walls.east = false
+        cells[index + 1]!.walls.west = false
+        cells[index]!.passages.east = CAVE_TUNNEL_RADIUS * 2
+        cells[index + 1]!.passages.west = CAVE_TUNNEL_RADIUS * 2
+      }
+      if (row < CAVE_GRID_SIZE - 1) {
+        cells[index]!.walls.south = false
+        cells[index + CAVE_GRID_SIZE]!.walls.north = false
+        cells[index]!.passages.south = CAVE_TUNNEL_RADIUS * 2
+        cells[index + CAVE_GRID_SIZE]!.passages.north = CAVE_TUNNEL_RADIUS * 2
+      }
     }
-  }
-  for (const [from, to, direction] of links) {
-    const opposite = direction === 'east' ? 'west' : 'north'
-    cells[from]!.walls[direction] = false
-    cells[to]!.walls[opposite] = false
-    cells[from]!.passages[direction] = CAVE_PASSAGE_WIDTH
-    cells[to]!.passages[opposite] = CAVE_PASSAGE_WIDTH
   }
   const rooms: Maze['rooms'] = cells.map((_, index) => ({
     id: index,
@@ -52,34 +160,6 @@ export function createStarterCaveMap(): Maze {
     gates: [],
     keys: [],
   }
-}
-
-/** Signed distance to the union of cave rooms and connector centerlines. */
-export function distanceToCaveFootprint(x: number, z: number) {
-  let distance = Number.POSITIVE_INFINITY
-  for (let row = 0; row < CAVE_GRID_SIZE; row++) {
-    for (let column = 0; column < CAVE_GRID_SIZE; column++) {
-      const centerX = column * CELL_SIZE
-      const centerZ = row * CELL_SIZE
-      distance = Math.min(distance, Math.hypot(x - centerX, z - centerZ) - CAVE_ROOM_RADIUS)
-      if (column < CAVE_GRID_SIZE - 1) {
-        const eastDistance =
-          distanceToSegment(x, z, centerX, centerZ, centerX + CELL_SIZE, centerZ) - CAVE_TUNNEL_RADIUS
-        distance = Math.min(distance, eastDistance)
-      }
-      if (row < CAVE_GRID_SIZE - 1) {
-        const southDistance =
-          distanceToSegment(x, z, centerX, centerZ, centerX, centerZ + CELL_SIZE) - CAVE_TUNNEL_RADIUS
-        distance = Math.min(distance, southDistance)
-      }
-    }
-  }
-  return distance
-}
-
-/** Ground-plane clearance includes player size and the maximum wall roughness. */
-export function isCavePositionWalkable(x: number, z: number, playerRadius = 0.45) {
-  return distanceToCaveFootprint(x, z) <= -(playerRadius + CAVE_NOISE_MARGIN)
 }
 
 function distanceToSegment(x: number, z: number, ax: number, az: number, bx: number, bz: number) {

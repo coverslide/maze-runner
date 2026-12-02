@@ -289,7 +289,9 @@ body {
   border-radius: 12px;
   background: rgb(12 20 27 / 82%);
   color: #e8fff0;
-  font: 800 13px system-ui, sans-serif;
+  font:
+    800 13px system-ui,
+    sans-serif;
   pointer-events: auto;
   touch-action: none;
 }

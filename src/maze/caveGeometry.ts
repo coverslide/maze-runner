@@ -1,7 +1,5 @@
-import { CAVE_GRID_SIZE, distanceToCaveFootprint } from './caveMap'
-import { CELL_SIZE } from './movement'
+import { distanceToCaveFootprint, type CaveFootprint, type CavePrismBounds } from './caveMap'
 
-export const CAVE_BLOCK_HALF_EXTENT = CELL_SIZE * 1.8
 const BLOCK_BOTTOM = -3.2
 export const CAVE_WALL_TOP = 3
 export const CAVE_FLOOR_HEIGHT = 0.2
@@ -16,16 +14,20 @@ function boxDistance(point: CavePoint3, center: CavePoint3, half: CavePoint3) {
 }
 
 /** Negative is solid rock, positive is carved air. */
-export function caveSolidDistance(point: CavePoint3, noiseOffset = 0) {
-  const centerX = ((CAVE_GRID_SIZE - 1) * CELL_SIZE) / 2
+export function caveSolidDistance(
+  point: CavePoint3,
+  footprint: CaveFootprint,
+  bounds: CavePrismBounds,
+  noiseOffset = 0,
+) {
   const blockCenterY = (CAVE_WALL_TOP + BLOCK_BOTTOM) / 2
   const blockHalfY = (CAVE_WALL_TOP - BLOCK_BOTTOM) / 2
   const block = boxDistance(
     point,
-    { x: centerX, y: blockCenterY, z: centerX },
-    { x: CAVE_BLOCK_HALF_EXTENT, y: blockHalfY, z: CAVE_BLOCK_HALF_EXTENT },
+    { x: bounds.centerX, y: blockCenterY, z: bounds.centerZ },
+    { x: bounds.halfWidth, y: blockHalfY, z: bounds.halfDepth },
   )
-  const footprintDistance = distanceToCaveFootprint(point.x, point.z) - noiseOffset
+  const footprintDistance = distanceToCaveFootprint(point.x, point.z, footprint) - noiseOffset
   const carveDistance = Math.max(footprintDistance, CAVE_FLOOR_HEIGHT - point.y)
   return Math.max(block, -carveDistance)
 }
