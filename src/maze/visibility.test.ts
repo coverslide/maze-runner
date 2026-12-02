@@ -14,7 +14,7 @@ describe('wall-obstructed radial fog', () => {
     }
     maze.cells[center]!.walls.west = false
     maze.cells[center - 1]!.walls.east = false
-    const fog = calculateFogCells(maze, center, { x: 2 * CELL_SIZE, z: 2 * CELL_SIZE }, 4, 1)
+    const fog = calculateFogCells(maze, center, { x: 2 * CELL_SIZE, z: 2 * CELL_SIZE }, 6, 1)
 
     expect(fog.visible.has(center)).toBe(true)
     expect(fog.visible.has(center - 1)).toBe(true)
@@ -28,7 +28,7 @@ describe('wall-obstructed radial fog', () => {
     const blocked = center + 1
     maze.cells[blocked]!.blocked = true
     maze.cells[center]!.walls.east = true
-    const fog = calculateFogCells(maze, center, { x: 2 * CELL_SIZE, z: 2 * CELL_SIZE }, 4, 1)
+    const fog = calculateFogCells(maze, center, { x: 2 * CELL_SIZE, z: 2 * CELL_SIZE }, 6, 1)
 
     expect(fog.visible.has(blocked)).toBe(true)
     expect(fog.newlyExplored.has(blocked)).toBe(false)

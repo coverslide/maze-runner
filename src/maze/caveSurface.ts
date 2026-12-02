@@ -1,82 +1,83 @@
 import { THREE } from '@enable3d/phaser-extension'
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js'
-import { CELL_SIZE, WALL_THICKNESS } from './movement'
-import { createPerlin2D } from './noise'
-import type { Direction, Maze } from './generator'
-
-type CaveSegment = { x: number; z: number; length: number; horizontal: boolean }
+import { createPerlin3D } from './noise'
+import { CELL_SIZE } from './movement'
+import { CAVE_GRID_SIZE } from './caveMap'
 
 const RESOLUTION = 72
-const CAVE_HEIGHT = 10
-const CAVE_FLOOR_MARGIN = 1
 const ISOLATION = 80
+const WALL_BLOCK_HALF_EXTENT = CELL_SIZE * 1.8
+const BLOCK_TOP = 5.8
+const FIELD_BOTTOM = -1
+const FIELD_TOP = 7.4
+const ROOM_RADIUS = CELL_SIZE * 0.43
+const ROOM_VERTICAL_RADIUS = 3.5
+const PASSAGE_RADIUS = 1.35
+const PASSAGE_CENTER_Y = 1.75
 
-function wallSegments(maze: Maze) {
-  const segments: CaveSegment[] = []
-  const add = (row: number, column: number, direction: Direction, opening: number) => {
-    const horizontal = direction === 'north' || direction === 'south'
-    const length = opening > 0 ? (CELL_SIZE - opening) / 2 : CELL_SIZE
-    const offsets = opening > 0 ? [-1, 1] : [0]
-    for (const sign of offsets) {
-      const offset = sign === 0 ? 0 : sign * (opening / 2 + length / 2)
-      segments.push({
-        x: column * CELL_SIZE + (horizontal ? offset : (direction === 'east' ? 0.5 : -0.5) * CELL_SIZE),
-        z: row * CELL_SIZE + (horizontal ? (direction === 'south' ? 0.5 : -0.5) * CELL_SIZE : offset),
-        length,
-        horizontal,
-      })
-    }
-  }
-  maze.cells.forEach((cell) => {
-    if (cell.walls.east) add(cell.row, cell.column, 'east', cell.passages.east)
-    if (cell.walls.south) add(cell.row, cell.column, 'south', cell.passages.south)
-    if (cell.row === 0 && cell.walls.north) add(cell.row, cell.column, 'north', cell.passages.north)
-    if (cell.column === 0 && cell.walls.west) add(cell.row, cell.column, 'west', cell.passages.west)
-  })
-  return segments
+type Point3 = { x: number; y: number; z: number }
+
+function boxDistance(point: Point3, center: Point3, half: Point3) {
+  const x = Math.abs(point.x - center.x) - half.x
+  const y = Math.abs(point.y - center.y) - half.y
+  const z = Math.abs(point.z - center.z) - half.z
+  return Math.hypot(Math.max(x, 0), Math.max(y, 0), Math.max(z, 0)) + Math.min(Math.max(x, y, z), 0)
 }
 
-function nearestWallDistance(x: number, z: number, segments: CaveSegment[]) {
-  let nearest = Number.POSITIVE_INFINITY
-  for (const segment of segments) {
-    const along = segment.horizontal ? x - segment.x : z - segment.z
-    const across = segment.horizontal ? z - segment.z : x - segment.x
-    const dx = Math.max(Math.abs(along) - segment.length / 2, 0)
-    const dz = Math.max(Math.abs(across) - WALL_THICKNESS / 2, 0)
-    nearest = Math.min(nearest, Math.hypot(dx, dz))
-  }
-  return nearest
+function roomDistance(point: Point3, center: Point3) {
+  const x = (point.x - center.x) / ROOM_RADIUS
+  const y = (point.y - center.y) / ROOM_VERTICAL_RADIUS
+  const z = (point.z - center.z) / ROOM_RADIUS
+  return (Math.hypot(x, y, z) - 1) * ROOM_RADIUS
 }
 
-/** Build one continuous isosurface from the room-and-passage walkable mask. */
-export function createCaveSurface(maze: Maze, material: THREE.Material) {
-  const noise = createPerlin2D(() => 0.371)
-  const segments = wallSegments(maze)
-  const width = maze.columns * CELL_SIZE
-  const depth = maze.rows * CELL_SIZE
-  const centerX = ((maze.columns - 1) * CELL_SIZE) / 2
-  const centerZ = ((maze.rows - 1) * CELL_SIZE) / 2
-  const halfWidth = width / 2
-  const halfDepth = depth / 2
-  const horizontalField = new Float32Array(RESOLUTION * RESOLUTION)
-  for (let zIndex = 0; zIndex < RESOLUTION; zIndex++) {
-    const worldZ = centerZ + ((zIndex / (RESOLUTION - 1)) * 2 - 1) * halfDepth
-    const row = Math.floor((worldZ + CELL_SIZE / 2) / CELL_SIZE)
-    for (let xIndex = 0; xIndex < RESOLUTION; xIndex++) {
-      const worldX = centerX + ((xIndex / (RESOLUTION - 1)) * 2 - 1) * halfWidth
-      const column = Math.floor((worldX + CELL_SIZE / 2) / CELL_SIZE)
-      const inside =
-        row >= 0 &&
-        row < maze.rows &&
-        column >= 0 &&
-        column < maze.columns &&
-        !maze.cells[row * maze.columns + column]!.blocked
-      const signedDistance = nearestWallDistance(worldX, worldZ, segments) * (inside ? 1 : -1)
-      const broadNoise = noise(worldX * 0.24, worldZ * 0.24) * 0.25
-      const detailNoise = noise(worldX * 0.83, worldZ * 0.83) * 0.08
-      horizontalField[zIndex * RESOLUTION + xIndex] = signedDistance + broadNoise + detailNoise
+function bumpySphereDistance(point: Point3, center: Point3, bump: number) {
+  return Math.hypot(point.x - center.x, point.y - center.y, point.z - center.z) - PASSAGE_RADIUS - bump
+}
+
+function passageCutters() {
+  const centers: Point3[] = []
+  for (let row = 0; row < CAVE_GRID_SIZE; row++) {
+    for (let column = 0; column < CAVE_GRID_SIZE; column++) {
+      const from = { x: column * CELL_SIZE, z: row * CELL_SIZE }
+      const neighbors = [
+        ...(column < CAVE_GRID_SIZE - 1 ? [{ x: from.x + CELL_SIZE, z: from.z }] : []),
+        ...(row < CAVE_GRID_SIZE - 1 ? [{ x: from.x, z: from.z + CELL_SIZE }] : []),
+      ]
+      for (const to of neighbors) {
+        const distance = Math.hypot(to.x - from.x, to.z - from.z)
+        const steps = Math.ceil(distance / (PASSAGE_RADIUS * 0.72))
+        for (let step = 0; step <= steps; step++) {
+          const t = step / steps
+          centers.push({
+            x: from.x + (to.x - from.x) * t,
+            y: PASSAGE_CENTER_Y,
+            z: from.z + (to.z - from.z) * t,
+          })
+        }
+      }
     }
   }
+  return centers
+}
+
+/** Start as one solid block; subtract noisy chamber and icosphere-chain SDFs. */
+export function createCaveSurface(material: THREE.Material) {
+  const noise = createPerlin3D(() => 0.371)
+  const cutters = passageCutters()
+  const blockCenter = {
+    x: ((CAVE_GRID_SIZE - 1) * CELL_SIZE) / 2,
+    y: BLOCK_TOP / 2,
+    z: ((CAVE_GRID_SIZE - 1) * CELL_SIZE) / 2,
+  }
+  const blockHalf = { x: WALL_BLOCK_HALF_EXTENT, y: BLOCK_TOP / 2, z: WALL_BLOCK_HALF_EXTENT }
+  const halfWidth = WALL_BLOCK_HALF_EXTENT
+  const centerX = blockCenter.x
+  const centerZ = blockCenter.z
+  const fieldHeight = FIELD_TOP - FIELD_BOTTOM
+  const caveBump = (point: Point3) =>
+    noise(point.x * 0.62, point.y * 0.62, point.z * 0.62) * 0.2 +
+    noise(point.x * 1.31 + 7.3, point.y * 1.31, point.z * 1.31 - 4.1) * 0.07
 
   const surface = new MarchingCubes(RESOLUTION, material, false, false, 180_000) as MarchingCubes & {
     field: Float32Array
@@ -86,29 +87,43 @@ export function createCaveSurface(maze: Maze, material: THREE.Material) {
   }
   surface.isolation = ISOLATION
   const resolutionSquared = RESOLUTION * RESOLUTION
+
   for (let zIndex = 0; zIndex < RESOLUTION; zIndex++) {
-    const worldZ = centerZ + ((zIndex / (RESOLUTION - 1)) * 2 - 1) * halfDepth
+    const z = centerZ + ((zIndex / (RESOLUTION - 1)) * 2 - 1) * halfWidth
     for (let yIndex = 0; yIndex < RESOLUTION; yIndex++) {
-      const worldY = -CAVE_FLOOR_MARGIN + (yIndex / (RESOLUTION - 1)) * (CAVE_HEIGHT + CAVE_FLOOR_MARGIN)
+      const y = FIELD_BOTTOM + (yIndex / (RESOLUTION - 1)) * fieldHeight
       for (let xIndex = 0; xIndex < RESOLUTION; xIndex++) {
-        const worldX = centerX + ((xIndex / (RESOLUTION - 1)) * 2 - 1) * halfWidth
-        const horizontal = horizontalField[zIndex * RESOLUTION + xIndex]!
-        const crest = 6.3 + noise(worldX * 0.16, worldZ * 0.16) * 1.35 + noise(worldX * 0.47, worldZ * 0.47) * 0.4
-        const fade = Math.max(0, Math.min(1, (worldY - crest + 0.4) / 0.8))
-        const openAboveWall = Math.max(horizontal, 0.8)
-        const wallClearance = horizontal + (openAboveWall - horizontal) * (fade * fade * (3 - 2 * fade))
-        const floor = 0.06 + noise(worldX * 0.35, worldZ * 0.35) * 0.08
-        const clearance = Math.min(wallClearance, worldY - floor)
+        const x = centerX + ((xIndex / (RESOLUTION - 1)) * 2 - 1) * halfWidth
+        const point = { x, y, z }
+        let voidDistance = Number.POSITIVE_INFINITY
+        for (let row = 0; row < CAVE_GRID_SIZE; row++) {
+          for (let column = 0; column < CAVE_GRID_SIZE; column++) {
+            voidDistance = Math.min(
+              voidDistance,
+              roomDistance(point, {
+                x: column * CELL_SIZE,
+                y: ROOM_VERTICAL_RADIUS,
+                z: row * CELL_SIZE,
+              }),
+            )
+          }
+        }
+        const bump = caveBump(point)
+        for (const cutter of cutters) {
+          voidDistance = Math.min(voidDistance, bumpySphereDistance(point, cutter, bump))
+        }
+        voidDistance -= bump
+        const block = boxDistance(point, blockCenter, blockHalf)
+        const carvedSolid = Math.max(block, -voidDistance)
         const fieldIndex = zIndex * resolutionSquared + yIndex * RESOLUTION + xIndex
-        surface.field[fieldIndex] = ISOLATION - clearance * 52
+        surface.field[fieldIndex] = ISOLATION + carvedSolid * 48
       }
     }
   }
-  surface.blur(0.65)
+  surface.blur(0.3)
   surface.update()
-  const verticalRange = CAVE_HEIGHT + CAVE_FLOOR_MARGIN
-  surface.scale.set(halfWidth, verticalRange / 2, halfDepth)
-  surface.position.set(centerX, (CAVE_HEIGHT - CAVE_FLOOR_MARGIN) / 2, centerZ)
+  surface.scale.set(halfWidth, fieldHeight / 2, halfWidth)
+  surface.position.set(centerX, (FIELD_TOP + FIELD_BOTTOM) / 2, centerZ)
   surface.castShadow = true
   surface.receiveShadow = true
   return surface

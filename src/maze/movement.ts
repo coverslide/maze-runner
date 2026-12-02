@@ -1,7 +1,7 @@
 import type { Maze } from './generator'
 
-export const CELL_SIZE = 3
-export const WALL_THICKNESS = 0.2
+export const CELL_SIZE = 5
+export const WALL_THICKNESS = 0.7
 export const PLAYER_RADIUS = 0.45
 
 export interface Position2D {

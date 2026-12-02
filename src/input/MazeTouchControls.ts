@@ -10,7 +10,7 @@ export class MazeTouchControls {
   private readonly stick: HTMLDivElement
   private readonly knob: HTMLDivElement
 
-  constructor(scene: GameScene3D, onInteract: () => void, onMenu: () => void) {
+  constructor(scene: GameScene3D, onInteract: (() => void) | undefined, onMenu: () => void) {
     this.element = document.createElement('div')
     this.element.className = 'maze-touch-controls'
     this.stick = document.createElement('div')
@@ -19,7 +19,7 @@ export class MazeTouchControls {
     this.knob.className = 'maze-touch-stick__knob'
     this.stick.append(this.knob)
     this.element.append(this.stick)
-    this.addButton('OPEN', onInteract)
+    if (onInteract) this.addButton('OPEN', onInteract)
     this.addButton('MENU', onMenu)
     document.body.append(this.element)
 

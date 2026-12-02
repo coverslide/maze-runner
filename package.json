@@ -1,6 +1,6 @@
 {
   "name": "maze-runner",
-  "description": "Maze Runner — a 3D recursive-backtracker maze escape game.",
+  "description": "Cave Runner — a 3D noisy-sphere cave-carving prototype.",
   "private": true,
   "version": "0.0.0",
   "type": "module",
