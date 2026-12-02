@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { CELL_SIZE } from './movement'
 import {
+  CAVE_ROOM_RADIUS,
   CAVE_GRID_SIZE,
   createCaveFootprint,
   createStarterCaveMap,
@@ -29,8 +31,21 @@ describe('cave carving footprint', () => {
 
   it('uses one conservative footprint for carved geometry and movement clearance', () => {
     const footprint = createCaveFootprint(createStarterCaveMap())
-    expect(distanceToCaveFootprint(0, 0, footprint)).toBeCloseTo(-2.15)
+    expect(distanceToCaveFootprint(0, 0, footprint)).toBeCloseTo(-1.55)
     expect(distanceToCaveFootprint(2.5, 0, footprint)).toBeCloseTo(-1.35)
     expect(isCavePositionWalkable(footprint, 1.7, 1.7)).toBe(false)
+  })
+
+  it('leaves a thick rock rib between neighboring rooms without a passage', () => {
+    const footprint = {
+      rows: 1,
+      columns: 2,
+      rooms: [CAVE_ROOM_RADIUS, CAVE_ROOM_RADIUS],
+      eastPassages: [0, 0],
+      southPassages: [0, 0],
+    }
+    const ribCenterDistance = distanceToCaveFootprint(2.5, 0, footprint)
+    expect(ribCenterDistance).toBeGreaterThan(0)
+    expect(CELL_SIZE - CAVE_ROOM_RADIUS * 2).toBeGreaterThanOrEqual(1.8)
   })
 })

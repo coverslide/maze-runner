@@ -3,7 +3,8 @@ import type { Maze } from './generator'
 
 /** Kept as a convenient deterministic fixture for geometry and movement tests. */
 export const CAVE_GRID_SIZE = 3
-export const CAVE_ROOM_RADIUS = CELL_SIZE * 0.43
+// Keep a robust rock rib between adjacent chambers that have no passage.
+export const CAVE_ROOM_RADIUS = CELL_SIZE * 0.31
 export const CAVE_TUNNEL_RADIUS = 1.35
 export const CAVE_NOISE_MARGIN = 0.3
 const CAVE_OUTER_WALL = 1.5
@@ -33,13 +34,13 @@ export function createCaveFootprint(maze: Maze): CaveFootprint {
     if (cell.column < maze.columns - 1) {
       const neighbor = maze.cells[index + 1]!
       if (!neighbor.blocked && cell.passages.east > 0) {
-        eastPassages[index] = Math.min(CELL_SIZE * 0.4, Math.max(CAVE_TUNNEL_RADIUS, cell.passages.east / 2))
+        eastPassages[index] = Math.min(CELL_SIZE * 0.33, Math.max(CAVE_TUNNEL_RADIUS, cell.passages.east / 2))
       }
     }
     if (cell.row < maze.rows - 1) {
       const neighbor = maze.cells[index + maze.columns]!
       if (!neighbor.blocked && cell.passages.south > 0) {
-        southPassages[index] = Math.min(CELL_SIZE * 0.4, Math.max(CAVE_TUNNEL_RADIUS, cell.passages.south / 2))
+        southPassages[index] = Math.min(CELL_SIZE * 0.33, Math.max(CAVE_TUNNEL_RADIUS, cell.passages.south / 2))
       }
     }
   }

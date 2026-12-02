@@ -9,16 +9,13 @@ import { PlayerBase } from '../entities/PlayerBase'
 import { getPlayerCharacter } from '../players/characters'
 import { GameScene3D } from './GameScene3D'
 import { hideLoading, showLoading } from '../ui/loading'
-import { calculateFogCells } from '../maze/visibility'
 import { MazeTouchControls } from '../input/MazeTouchControls'
 import { CAVE_FLOOR_HEIGHT, CAVE_WALL_TOP } from '../maze/caveGeometry'
 import { createCaveSurface } from '../maze/caveSurface'
 
-type Options = { rows: number; columns: number; blank: number; keys: number; fog: boolean; touch: boolean }
+type Options = { rows: number; columns: number; blank: number; keys: number; touch: boolean }
 const WALK_SPEED = 2.1
 const RUN_SPEED = 4.2
-const FOG_RADIUS = 7.5
-const FOG_SOFTNESS = 2.5
 const CAMERA_WALL_CLEARANCE = 3.5
 const GATE_COLORS = [0xf04450, 0xffd347, 0x4b8cff, 0x54d68a, 0xb77aff]
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
@@ -33,7 +30,7 @@ function initialTouchControls() {
   return window.matchMedia?.('(pointer: coarse)').matches ?? false
 }
 
-const options: Options = { rows: 12, columns: 12, blank: 8, keys: 3, fog: true, touch: initialTouchControls() }
+const options: Options = { rows: 12, columns: 12, blank: 8, keys: 3, touch: initialTouchControls() }
 
 export class MazeMenuScene extends GameScene3D {
   private ui?: CanvasUi
@@ -65,9 +62,6 @@ export class MazeMenuScene extends GameScene3D {
       options[control.key] = clamp(options[control.key] + control.step, control.min, control.max)
     }),
   }))
-  private fogButton = this.addButton('fog', () => {
-    options.fog = !options.fog
-  })
   private touchButton = this.addButton('touch', () => {
     options.touch = !options.touch
     try {
@@ -185,24 +179,7 @@ export class MazeMenuScene extends GameScene3D {
       this.drawControl(ctx, control.minus, '−', { x: left + panelWidth - 118, y: y - 4, width: 42, height: 36 }, frame)
       this.drawControl(ctx, control.plus, '+', { x: left + panelWidth - 66, y: y - 4, width: 42, height: 36 }, frame)
     })
-    const fogY = firstRowY + 4 * rowHeight
-    drawText(
-      ctx,
-      `FOG OF WAR  ${options.fog ? 'ON' : 'OFF'}`,
-      { x: left + 26, y: fogY, width: panelWidth - 160, height: 36 },
-      {
-        color: options.fog ? '#9debd4' : '#aab3b9',
-        font: '700 15px system-ui',
-      },
-    )
-    this.drawControl(
-      ctx,
-      this.fogButton,
-      'TOGGLE',
-      { x: left + panelWidth - 118, y: fogY - 2, width: 94, height: 36 },
-      frame,
-    )
-    const touchY = fogY + rowHeight
+    const touchY = firstRowY + 4 * rowHeight
     drawText(
       ctx,
       `TOUCH CONTROLS  ${options.touch ? 'ON' : 'OFF'}`,
@@ -259,72 +236,20 @@ export class MazeMenuScene extends GameScene3D {
   }
 }
 
-function addCaveFog(
-  material: THREE.MeshStandardMaterial,
-  center: THREE.Vector3,
-  texture: THREE.DataTexture,
-  columns: number,
-  rows: number,
-) {
-  const enabled = { value: 1 }
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uMazeFogCenter = { value: center }
-    shader.uniforms.uMazeFogColor = { value: new THREE.Color(0x071017) }
-    shader.uniforms.uMazeExploredColor = { value: new THREE.Color(0x39464a) }
-    shader.uniforms.uMazeFogRadius = { value: FOG_RADIUS }
-    shader.uniforms.uMazeFogSoftness = { value: FOG_SOFTNESS }
-    shader.uniforms.uMazeVisibilityMap = { value: texture }
-    shader.uniforms.uMazeGridSize = { value: new THREE.Vector2(columns, rows) }
-    shader.uniforms.uMazeFogEnabled = enabled
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vMazeWorldPosition;')
-      .replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\nvMazeWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;',
-      )
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nvarying vec3 vMazeWorldPosition;\nuniform vec3 uMazeFogCenter;\nuniform vec3 uMazeFogColor;\nuniform vec3 uMazeExploredColor;\nuniform float uMazeFogRadius;\nuniform float uMazeFogSoftness;\nuniform sampler2D uMazeVisibilityMap;\nuniform vec2 uMazeGridSize;\nuniform float uMazeFogEnabled;',
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-if (uMazeFogEnabled > 0.5) {
-  vec2 caveCell = floor((vMazeWorldPosition.xz + ${CELL_SIZE.toFixed(1)} * 0.5) / ${CELL_SIZE.toFixed(1)});
-  vec2 caveUv = (clamp(caveCell, vec2(0.0), uMazeGridSize - 1.0) + 0.5) / uMazeGridSize;
-  vec2 caveState = texture2D(uMazeVisibilityMap, caveUv).rg;
-  float caveDistance = distance(vMazeWorldPosition.xz, uMazeFogCenter.xz);
-  float caveRadial = 1.0 - smoothstep(uMazeFogRadius - uMazeFogSoftness, uMazeFogRadius + uMazeFogSoftness, caveDistance);
-  vec3 memoryColor = mix(uMazeFogColor, uMazeExploredColor, caveState.g);
-  diffuseColor.rgb = mix(memoryColor, diffuseColor.rgb, caveState.r * caveRadial);
-}`,
-      )
-  }
-  material.customProgramCacheKey = () => 'cave-runner-visibility-v1'
-  return { enabled }
-}
-
 export class MazeRunScene extends GameScene3D {
   private maze!: Maze
   private caveFootprint!: CaveFootprint
   private player?: PlayerBase
   private ui?: CanvasUi
   private caveMesh?: THREE.Mesh
-  private caveVisibility?: THREE.DataTexture
-  private caveVisibilityData?: Uint8Array
-  private caveFogState?: { enabled: { value: number } }
-  private readonly exploredCells = new Set<number>()
   private readonly gateMeshes = new Map<number, THREE.Mesh>()
   private readonly keyMeshes = new Map<number, THREE.Group>()
   private readonly collectedKeys = new Set<number>()
-  private readonly fogCenter = new THREE.Vector3()
   private currentCell = 0
   private movementMode: 'idle' | 'walk' | 'run' = 'idle'
   // Keep the camera above every wall cap so it cannot cross rock or look up
   // through the character from underneath.
   private readonly cameraOffset = new THREE.Vector3(1.5, CAVE_WALL_TOP - CAVE_FLOOR_HEIGHT + CAMERA_WALL_CLEARANCE, 6.5)
-  private fogRefreshElapsed = 0
   private touch?: MazeTouchControls
   private remainingKeys = 0
   private elapsedSeconds = 0
@@ -341,11 +266,9 @@ export class MazeRunScene extends GameScene3D {
     showLoading('Carving the cave…')
     this.touch?.dispose()
     this.touch = undefined
-    this.exploredCells.clear()
     this.gateMeshes.clear()
     this.keyMeshes.clear()
     this.collectedKeys.clear()
-    this.fogRefreshElapsed = 0
     this.elapsedSeconds = 0
     this.statusTimer = 0
     this.completed = false
@@ -366,18 +289,6 @@ export class MazeRunScene extends GameScene3D {
       metalness: 0,
       side: THREE.DoubleSide,
     })
-    this.caveVisibilityData = new Uint8Array(this.maze.cells.length * 4)
-    this.caveVisibility = new THREE.DataTexture(
-      this.caveVisibilityData,
-      this.maze.columns,
-      this.maze.rows,
-      THREE.RGBAFormat,
-    )
-    this.caveVisibility.magFilter = THREE.NearestFilter
-    this.caveVisibility.minFilter = THREE.NearestFilter
-    this.caveVisibility.generateMipmaps = false
-    this.caveVisibility.needsUpdate = true
-    this.caveFogState = addCaveFog(wallMat, this.fogCenter, this.caveVisibility, this.maze.columns, this.maze.rows)
     this.caveMesh = createCaveSurface(this.maze, wallMat)
     this.third.scene.add(this.caveMesh)
     for (const gate of this.maze.gates) this.createGate(gate)
@@ -411,9 +322,7 @@ export class MazeRunScene extends GameScene3D {
     this.deconstructor.add(() => player.removeFromScene())
     this.movementMode = 'idle'
     this.statusMessage = ''
-    this.fogCenter.copy(player.position)
     this.collectKeyAtCurrentCell()
-    this.refreshVisibility()
     camera.position.copy(player.position).add(this.cameraOffset)
     camera.lookAt(player.position.x, player.position.y + 0.9, player.position.z)
     hideLoading()
@@ -472,13 +381,11 @@ export class MazeRunScene extends GameScene3D {
         PLAYER_RADIUS,
       )
       player.position.set(moved.position.x, player.position.y, moved.position.z)
-      this.fogCenter.copy(player.position)
       player.facePoint(moved.position.x + directionX, moved.position.z + directionZ)
       this.setMovementMode(walk ? 'walk' : 'run')
       if (moved.cell !== this.currentCell) {
         this.currentCell = moved.cell
         this.collectKeyAtCurrentCell()
-        this.refreshVisibility()
         if (
           this.currentCell === this.maze.exit &&
           this.remainingKeys === 0 &&
@@ -491,11 +398,6 @@ export class MazeRunScene extends GameScene3D {
         }
       }
     } else this.setMovementMode('idle')
-    this.fogRefreshElapsed += delta
-    if (options.fog && this.fogRefreshElapsed >= 100) {
-      this.fogRefreshElapsed = 0
-      this.refreshVisibility()
-    }
     const targetCamera = player.position.clone().add(this.cameraOffset)
     const follow = 1 - Math.exp(-Math.min(delta, 100) / 140)
     this.third.camera.position.lerp(targetCamera, follow)
@@ -612,7 +514,6 @@ export class MazeRunScene extends GameScene3D {
     const mesh = this.gateMeshes.get(gate.id)
     if (mesh) mesh.visible = false
     this.setStatusMessage(`${this.keyColorName(gate.keyId)} GATE OPEN`)
-    this.refreshVisibility()
   }
 
   private setStatusMessage(message: string) {
@@ -625,33 +526,6 @@ export class MazeRunScene extends GameScene3D {
     const minutes = Math.floor(seconds / 60)
     const remainder = seconds - minutes * 60
     return `${String(minutes).padStart(2, '0')}:${remainder.toFixed(1).padStart(4, '0')}`
-  }
-
-  private refreshVisibility() {
-    if (!options.fog) {
-      if (this.caveFogState) this.caveFogState.enabled.value = 0
-      return
-    }
-    const fog = calculateFogCells(
-      this.maze,
-      this.currentCell,
-      { x: this.fogCenter.x, z: this.fogCenter.z },
-      FOG_RADIUS,
-      FOG_SOFTNESS,
-    )
-    for (const cell of fog.newlyExplored) this.exploredCells.add(cell)
-    if (this.caveFogState && this.caveVisibility && this.caveVisibilityData) {
-      this.caveFogState.enabled.value = 1
-      this.maze.cells.forEach((_, index) => {
-        const visible = fog.visible.has(index)
-        const pixel = index * 4
-        this.caveVisibilityData![pixel] = visible ? 255 : 0
-        this.caveVisibilityData![pixel + 1] = visible || this.exploredCells.has(index) ? 255 : 0
-        this.caveVisibilityData![pixel + 2] = 0
-        this.caveVisibilityData![pixel + 3] = 255
-      })
-      this.caveVisibility.needsUpdate = true
-    }
   }
 
   private drawHud(frame: UiFrame) {

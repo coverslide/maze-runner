@@ -19,7 +19,7 @@ test('procedural cave menu starts a carved cave and Escape returns to the menu',
 
   const bounds = await canvas.boundingBox()
   expect(bounds).not.toBeNull()
-  await page.mouse.click(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height * 0.7)
+  await page.mouse.click(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height * 0.62)
   await expect.poll(async () => !(await canvas.screenshot()).equals(menuFrame), { timeout: 60_000 }).toBe(true)
   const mazeFrame = await canvas.screenshot()
   await page.keyboard.press('Escape')

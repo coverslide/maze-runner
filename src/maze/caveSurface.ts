@@ -51,7 +51,8 @@ export function createCaveSurface(maze: Maze, material: THREE.Material) {
       }
     }
   }
-  surface.blur(0.25)
+  // Heavy blur can wash away thin solid ribs between neighboring cutters.
+  surface.blur(0.06)
   surface.update()
   const positions = surface.geometry.getAttribute('position')
   const vertexCount = surface.geometry.drawRange.count
