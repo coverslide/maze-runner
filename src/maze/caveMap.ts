@@ -6,7 +6,9 @@ export const CAVE_GRID_SIZE = 3
 // Keep a robust rock rib between adjacent chambers that have no passage.
 export const CAVE_ROOM_RADIUS = CELL_SIZE * 0.31
 export const CAVE_TUNNEL_RADIUS = 1.35
-export const CAVE_NOISE_MARGIN = 0.3
+// Small clearance buffer for surface roughness; most of the cutter noise is
+// already included in the visible cave boundary.
+export const CAVE_NOISE_MARGIN = 0.12
 const CAVE_OUTER_WALL = 1.5
 
 export interface CaveFootprint {

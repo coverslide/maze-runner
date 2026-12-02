@@ -25,6 +25,8 @@ describe('cave carving footprint', () => {
     const footprint = createCaveFootprint(createStarterCaveMap())
     expect(isCavePositionWalkable(footprint, 0, 0)).toBe(true)
     expect(isCavePositionWalkable(footprint, 2.5, 0)).toBe(true)
+    expect(isCavePositionWalkable(footprint, 2.5, 0.75)).toBe(true)
+    expect(isCavePositionWalkable(footprint, 2.5, 0.9)).toBe(false)
     expect(isCavePositionWalkable(footprint, 1.9, 1.9)).toBe(false)
     expect(isCavePositionWalkable(footprint, -2, 0)).toBe(false)
   })
