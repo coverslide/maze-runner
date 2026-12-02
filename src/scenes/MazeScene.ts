@@ -1,24 +1,74 @@
 import { drawPanel, drawText } from '@coverslide/enable3d-canvasui'
 import { THREE } from '@enable3d/phaser-extension'
 import { CanvasUi, canvasUiOptions, type UiButton, type UiFrame } from '../ui/CanvasUi'
-import { createCaveFootprint, type CaveFootprint } from '../maze/caveMap'
+import { createCaveFootprint, getCavePrismBounds, type CaveFootprint } from '../maze/caveMap'
 import { generateMaze, openMazeGate, type Maze } from '../maze/generator'
 import { CELL_SIZE, PLAYER_RADIUS } from '../maze/movement'
 import { moveCavePlayer } from '../maze/caveMovement'
+import { ModelEntity } from '../entities/ModelEntity'
 import { PlayerBase } from '../entities/PlayerBase'
 import { getPlayerCharacter } from '../players/characters'
 import { GameScene3D } from './GameScene3D'
 import { hideLoading, showLoading } from '../ui/loading'
 import { MazeTouchControls } from '../input/MazeTouchControls'
-import { CAVE_FLOOR_HEIGHT, CAVE_WALL_TOP } from '../maze/caveGeometry'
+import { CAVE_FLOOR_HEIGHT, CAVE_WALL_TOP, caveSolidDistance } from '../maze/caveGeometry'
+import { createCaveNoise } from '../maze/caveNoise'
 import { createCaveSurface } from '../maze/caveSurface'
+import { segmentIntersectsSolid, XRayOverlay } from '../maze/xray'
 
 type Options = { rows: number; columns: number; blank: number; keys: number; touch: boolean }
 const WALK_SPEED = 2.1
 const RUN_SPEED = 4.2
 const CAMERA_WALL_CLEARANCE = 3.5
 const GATE_COLORS = [0xf04450, 0xffd347, 0x4b8cff, 0x54d68a, 0xb77aff]
+const XRAY_REFRESH_MS = 120
+const PLAYER_XRAY_COLOR = 0x49e9ff
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+
+type XRayTarget = { root: THREE.Object3D; overlay: XRayOverlay; height: number }
+
+function fitAndGround(object: THREE.Object3D, width: number, height: number, depth: number) {
+  const initialBounds = new THREE.Box3().setFromObject(object)
+  const initialSize = initialBounds.getSize(new THREE.Vector3())
+  object.scale.set(width / initialSize.x, height / initialSize.y, depth / initialSize.z)
+  object.updateMatrixWorld(true)
+  const scaledBounds = new THREE.Box3().setFromObject(object)
+  const center = scaledBounds.getCenter(new THREE.Vector3())
+  object.position.x -= center.x
+  object.position.y -= scaledBounds.min.y
+  object.position.z -= center.z
+  object.updateMatrixWorld(true)
+}
+
+function tintModel(object: THREE.Object3D, color: number) {
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return
+    const originals = Array.isArray(child.material) ? child.material : [child.material]
+    const tinted = originals.map((material) => {
+      const clone = material.clone()
+      if ('color' in clone && clone.color instanceof THREE.Color) clone.color.set(color)
+      return clone
+    })
+    child.material = Array.isArray(child.material) ? tinted : tinted[0]!
+  })
+}
+
+function cloneModelMaterials(object: THREE.Object3D) {
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return
+    child.material = Array.isArray(child.material)
+      ? child.material.map((material) => material.clone())
+      : child.material.clone()
+  })
+}
+
+function disposeModelMaterials(object: THREE.Object3D) {
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return
+    const materials = Array.isArray(child.material) ? child.material : [child.material]
+    for (const material of materials) material.dispose()
+  })
+}
 
 function initialTouchControls() {
   try {
@@ -239,12 +289,15 @@ export class MazeMenuScene extends GameScene3D {
 export class MazeRunScene extends GameScene3D {
   private maze!: Maze
   private caveFootprint!: CaveFootprint
+  private caveBounds!: ReturnType<typeof getCavePrismBounds>
   private player?: PlayerBase
   private ui?: CanvasUi
   private caveMesh?: THREE.Mesh
-  private readonly gateMeshes = new Map<number, THREE.Mesh>()
+  private readonly gateMeshes = new Map<number, THREE.Group>()
   private readonly keyMeshes = new Map<number, THREE.Group>()
   private readonly collectedKeys = new Set<number>()
+  private readonly xrayTargets: XRayTarget[] = []
+  private readonly caveNoise = createCaveNoise()
   private currentCell = 0
   private movementMode: 'idle' | 'walk' | 'run' = 'idle'
   // Keep the camera above every wall cap so it cannot cross rock or look up
@@ -257,6 +310,7 @@ export class MazeRunScene extends GameScene3D {
   private gamepadInteractPressed = false
   private statusMessage = ''
   private statusTimer = 0
+  private xrayRefreshElapsed = 0
 
   constructor() {
     super({ key: 'maze' })
@@ -264,17 +318,26 @@ export class MazeRunScene extends GameScene3D {
 
   async create() {
     showLoading('Carving the cave…')
+    const [keyTemplate, doorTemplate, lockTemplate] = await Promise.all([
+      ModelEntity.loadTemplate('./assets/maze/key.glb'),
+      ModelEntity.loadTemplate('./assets/maze/door-round.glb'),
+      ModelEntity.loadTemplate('./assets/maze/padlock.glb'),
+    ])
     this.touch?.dispose()
     this.touch = undefined
+    for (const target of this.xrayTargets) target.overlay.dispose()
+    this.xrayTargets.length = 0
     this.gateMeshes.clear()
     this.keyMeshes.clear()
     this.collectedKeys.clear()
     this.elapsedSeconds = 0
     this.statusTimer = 0
+    this.xrayRefreshElapsed = 0
     this.completed = false
     this.gamepadInteractPressed = false
     this.maze = generateMaze(options.rows, options.columns, options.blank, Math.random, options.keys)
     this.caveFootprint = createCaveFootprint(this.maze)
+    this.caveBounds = getCavePrismBounds(this.maze)
     this.currentCell = this.maze.start
     this.remainingKeys = this.maze.keys.length
     this.third.scene.background = new THREE.Color(0x071017)
@@ -291,8 +354,10 @@ export class MazeRunScene extends GameScene3D {
     })
     this.caveMesh = createCaveSurface(this.maze, wallMat)
     this.third.scene.add(this.caveMesh)
-    for (const gate of this.maze.gates) this.createGate(gate)
-    for (const key of this.maze.keys) this.createKey(key.id, key.cell)
+    await Promise.all([
+      ...this.maze.gates.map((gate) => this.createGate(gate, doorTemplate.scene, lockTemplate.scene)),
+      ...this.maze.keys.map((key) => this.createKey(key.id, key.cell, keyTemplate.scene)),
+    ])
     this.createExitMarker()
     this.ui = new CanvasUi(this, (frame) => this.drawHud(frame), [], canvasUiOptions())
     const moveKey = (event: KeyboardEvent) => {
@@ -313,13 +378,17 @@ export class MazeRunScene extends GameScene3D {
     player.facePoint(player.position.x, player.position.z - 1)
     player.playIdle()
     this.player = player
+    const playerXRay = this.addXRayTarget(player.container, PLAYER_XRAY_COLOR, 1.1)
     if (options.touch)
       this.touch = new MazeTouchControls(
         this,
         () => this.tryOpenNearbyGate(),
         () => this.scene.start('menu'),
       )
-    this.deconstructor.add(() => player.removeFromScene())
+    this.deconstructor.add(() => {
+      playerXRay.dispose()
+      player.removeFromScene()
+    })
     this.movementMode = 'idle'
     this.statusMessage = ''
     this.collectKeyAtCurrentCell()
@@ -337,6 +406,11 @@ export class MazeRunScene extends GameScene3D {
     this.ui?.update()
     const player = this.player
     if (!player) return
+    const elapsed = delta / 1000
+    for (const [id, key] of this.keyMeshes) {
+      key.rotation.y += elapsed * 1.7
+      key.position.y = key.userData.baseY + Math.sin(this.elapsedSeconds * 2.4 + id) * 0.08
+    }
     const previousSecond = Math.floor(this.elapsedSeconds)
     if (!this.completed) this.elapsedSeconds += delta / 1000
     if (Math.floor(this.elapsedSeconds) !== previousSecond) this.ui?.invalidate()
@@ -402,6 +476,11 @@ export class MazeRunScene extends GameScene3D {
     const follow = 1 - Math.exp(-Math.min(delta, 100) / 140)
     this.third.camera.position.lerp(targetCamera, follow)
     this.third.camera.lookAt(player.position.x, player.position.y + 0.9, player.position.z)
+    this.xrayRefreshElapsed += delta
+    if (this.xrayRefreshElapsed >= XRAY_REFRESH_MS) {
+      this.xrayRefreshElapsed = 0
+      this.refreshXRayTargets()
+    }
   }
 
   private setMovementMode(mode: 'idle' | 'walk' | 'run') {
@@ -412,21 +491,48 @@ export class MazeRunScene extends GameScene3D {
     else this.player.playIdle()
   }
 
-  private createKey(id: number, cellIndex: number) {
-    const cell = this.maze.cells[cellIndex]!
-    const color = GATE_COLORS[id - 1] ?? 0xffffff
-    const material = new THREE.MeshBasicMaterial({ color })
-    const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3, 1), material)
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.055, 8, 16), material)
-    ring.rotation.x = Math.PI / 2
-    const key = new THREE.Group()
-    key.add(orb, ring)
-    key.position.set(cell.column * CELL_SIZE, CAVE_FLOOR_HEIGHT + 0.55, cell.row * CELL_SIZE)
-    this.third.scene.add(key)
-    this.keyMeshes.set(id, key)
+  private addXRayTarget(root: THREE.Object3D, color: number, height: number) {
+    const overlay = new XRayOverlay(root, color)
+    this.xrayTargets.push({ root, overlay, height })
+    return overlay
   }
 
-  private createGate(gate: Maze['gates'][number]) {
+  private refreshXRayTargets() {
+    const cameraPosition = this.third.camera.getWorldPosition(new THREE.Vector3())
+    const targetPosition = new THREE.Vector3()
+    for (const target of this.xrayTargets) {
+      target.root.updateWorldMatrix(true, false)
+      target.root.getWorldPosition(targetPosition)
+      targetPosition.y += target.height
+      const occluded = segmentIntersectsSolid(cameraPosition, targetPosition, (point) =>
+        caveSolidDistance(point, this.caveFootprint, this.caveBounds, this.caveNoise(point)),
+      )
+      target.overlay.setVisible(occluded)
+    }
+  }
+
+  private createKey(id: number, cellIndex: number, template: THREE.Object3D) {
+    const cell = this.maze.cells[cellIndex]!
+    const color = GATE_COLORS[id - 1] ?? 0xffffff
+    const key = new THREE.Group()
+    const model = template.clone(true)
+    model.rotation.x = Math.PI / 2
+    fitAndGround(model, 0.32, 0.8, 0.14)
+    tintModel(model, color)
+    key.add(model)
+    key.position.set(cell.column * CELL_SIZE, CAVE_FLOOR_HEIGHT + 0.18, cell.row * CELL_SIZE)
+    key.userData.baseY = key.position.y
+    this.third.scene.add(key)
+    this.keyMeshes.set(id, key)
+    const xray = this.addXRayTarget(key, color, 0.4)
+    this.deconstructor.add(() => {
+      xray.dispose()
+      this.third.scene.remove(key)
+      disposeModelMaterials(key)
+    })
+  }
+
+  private createGate(gate: Maze['gates'][number], doorTemplate: THREE.Object3D, lockTemplate: THREE.Object3D) {
     const cell = this.maze.cells[gate.from]!
     const offset = {
       north: { x: 0, z: -0.5 },
@@ -436,18 +542,27 @@ export class MazeRunScene extends GameScene3D {
     }[gate.direction]
     const acrossX = gate.direction === 'north' || gate.direction === 'south'
     const color = GATE_COLORS[gate.keyId - 1] ?? 0xffffff
-    const barrier = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 18, 14),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.88 }),
-    )
-    barrier.position.set(
-      (cell.column + offset.x) * CELL_SIZE,
-      CAVE_FLOOR_HEIGHT + 1.35,
-      (cell.row + offset.z) * CELL_SIZE,
-    )
-    barrier.scale.set(acrossX ? gate.openingWidth * 0.43 : 0.42, 1.25, acrossX ? 0.42 : gate.openingWidth * 0.43)
-    this.third.scene.add(barrier)
-    this.gateMeshes.set(gate.id, barrier)
+    const gateModel = new THREE.Group()
+    const door = doorTemplate.clone(true)
+    cloneModelMaterials(door)
+    fitAndGround(door, Math.min(gate.openingWidth * 0.9, 2.9), 2.45, 0.55)
+    gateModel.add(door)
+    const lock = lockTemplate.clone(true)
+    fitAndGround(lock, 0.62, 0.68, 0.2)
+    tintModel(lock, color)
+    const lockSide = gate.direction === 'north' || gate.direction === 'west' ? 1 : -1
+    lock.position.set(0, 1.12, lockSide * 0.34)
+    gateModel.add(lock)
+    gateModel.rotation.y = acrossX ? Math.PI / 2 : 0
+    gateModel.position.set((cell.column + offset.x) * CELL_SIZE, CAVE_FLOOR_HEIGHT, (cell.row + offset.z) * CELL_SIZE)
+    this.third.scene.add(gateModel)
+    this.gateMeshes.set(gate.id, gateModel)
+    const xray = this.addXRayTarget(gateModel, color, 1.1)
+    this.deconstructor.add(() => {
+      xray.dispose()
+      this.third.scene.remove(gateModel)
+      disposeModelMaterials(gateModel)
+    })
   }
 
   private createExitMarker() {

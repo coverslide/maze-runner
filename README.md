@@ -15,6 +15,8 @@ follows the player, whose movement is collision-checked against the cave.
 - Press **Escape** to return to the menu.
 - Toggle touch controls from the menu; they default on for coarse-pointer
   devices.
+- The player and gated keys/doors glow as colored x-ray silhouettes when rock
+  blocks the camera's view.
 
 ## Development
 

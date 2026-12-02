@@ -2,6 +2,7 @@ import { THREE } from '@enable3d/phaser-extension'
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js'
 import { createCaveFootprint, distanceToCaveFootprint, getCavePrismBounds } from './caveMap'
 import { caveSolidDistance, CAVE_WALL_TOP } from './caveGeometry'
+import { createCaveNoise } from './caveNoise'
 import { createPerlin3D } from './noise'
 import type { Maze } from './generator'
 
@@ -12,7 +13,8 @@ const FIELD_TOP = CAVE_WALL_TOP + 1
 
 /** Carve only generated rooms and links from one noisy, open-top solid prism. */
 export function createCaveSurface(maze: Maze, material: THREE.Material) {
-  const noise = createPerlin3D(() => 0.371)
+  const noise = createCaveNoise()
+  const grainNoise = createPerlin3D(() => 0.371)
   const footprint = createCaveFootprint(maze)
   const bounds = getCavePrismBounds(maze)
   const centerX = bounds.centerX
@@ -24,10 +26,6 @@ export function createCaveSurface(maze: Maze, material: THREE.Material) {
   // Cave interiors add substantially more triangles than the prism's exterior;
   // scale the MarchingCubes buffers with the field or update() truncates the mesh.
   const maxPolyCount = Math.max(180_000, Math.ceil(resolution * resolution * 24))
-  const caveBump = (point: { x: number; y: number; z: number }) =>
-    noise(point.x * 0.62, point.y * 0.62, point.z * 0.62) * 0.2 +
-    noise(point.x * 1.31 + 7.3, point.y * 1.31, point.z * 1.31 - 4.1) * 0.07
-
   const surface = new MarchingCubes(resolution, material, false, false, maxPolyCount) as MarchingCubes & {
     field: Float32Array
     isolation: number
@@ -44,7 +42,7 @@ export function createCaveSurface(maze: Maze, material: THREE.Material) {
       for (let xIndex = 0; xIndex < resolution; xIndex++) {
         const x = centerX + ((xIndex / (resolution - 1)) * 2 - 1) * halfWidth
         const point = { x, y, z }
-        const bump = caveBump(point)
+        const bump = noise(point)
         const carvedSolid = caveSolidDistance(point, footprint, bounds, bump)
         const fieldIndex = zIndex * resolutionSquared + yIndex * resolution + xIndex
         surface.field[fieldIndex] = ISOLATION + carvedSolid * 48
@@ -64,7 +62,7 @@ export function createCaveSurface(maze: Maze, material: THREE.Material) {
     const x = centerX + local.x * halfWidth
     const z = centerZ + local.z * halfDepth
     const isCave = distanceToCaveFootprint(x, z, footprint) < 0.9
-    const grain = noise(x * 1.7, 0.4, z * 1.7) * 0.14
+    const grain = grainNoise(x * 1.7, 0.4, z * 1.7) * 0.14
     const factor = isCave ? 1 + grain : 0
     colors[index * 3] = rock.r * factor
     colors[index * 3 + 1] = rock.g * factor
