@@ -1,13 +1,13 @@
 import { THREE } from '@enable3d/phaser-extension'
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js'
 import { CAVE_GRID_SIZE } from './caveMap'
-import { caveSolidDistance, CAVE_WALL_TOP } from './caveGeometry'
+import { caveSolidDistance, CAVE_BLOCK_HALF_EXTENT, CAVE_WALL_TOP } from './caveGeometry'
 import { CELL_SIZE } from './movement'
 import { createPerlin3D } from './noise'
 
 const RESOLUTION = 80
 const ISOLATION = 80
-const WALL_BLOCK_HALF_EXTENT = CELL_SIZE * 1.8
+const FIELD_HALF_WIDTH = CAVE_BLOCK_HALF_EXTENT + 2
 const FIELD_BOTTOM = -4.2
 const FIELD_TOP = CAVE_WALL_TOP + 1
 
@@ -17,7 +17,7 @@ export function createCaveSurface(material: THREE.Material) {
   const centerX = ((CAVE_GRID_SIZE - 1) * CELL_SIZE) / 2
   const centerZ = centerX
   const fieldHeight = FIELD_TOP - FIELD_BOTTOM
-  const halfWidth = WALL_BLOCK_HALF_EXTENT
+  const halfWidth = FIELD_HALF_WIDTH
   const caveBump = (point: { x: number; y: number; z: number }) =>
     noise(point.x * 0.62, point.y * 0.62, point.z * 0.62) * 0.2 +
     noise(point.x * 1.31 + 7.3, point.y * 1.31, point.z * 1.31 - 4.1) * 0.07

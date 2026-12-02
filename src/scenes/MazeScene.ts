@@ -217,7 +217,7 @@ export class MazeMenuScene extends GameScene3D {
 }
 
 function addCaveFog(
-  material: THREE.MeshStandardMaterial,
+  material: THREE.MeshBasicMaterial,
   center: THREE.Vector3,
   texture: THREE.DataTexture,
   columns: number,
@@ -294,16 +294,11 @@ export class MazeRunScene extends GameScene3D {
     this.currentCell = this.maze.start
     this.third.scene.background = new THREE.Color(0x071017)
     this.third.scene.fog = null
-    this.third.lights.hemisphereLight({ skyColor: 0xa5d5e8, groundColor: 0x10221a, intensity: 1.6 })
-    const lamp = this.third.lights.directionalLight({ color: 0xffe0ae, intensity: 2.4 })
-    lamp.position.set(-4, 12, 6)
     const camera = this.third.camera
     camera.position.copy(this.cameraOffset)
     camera.lookAt(0, 0.8, 0)
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x87938a,
-      emissive: 0x111612,
-      roughness: 0.94,
+    const wallMat = new THREE.MeshBasicMaterial({
+      color: 0x000000,
       side: THREE.DoubleSide,
     })
     this.caveVisibilityData = new Uint8Array(this.maze.cells.length * 4)
@@ -330,6 +325,10 @@ export class MazeRunScene extends GameScene3D {
     player.groundOnOrigin(1.6)
     const startCell = this.maze.cells[this.maze.start]!
     player.position.set(startCell.column * CELL_SIZE, CAVE_FLOOR_HEIGHT, startCell.row * CELL_SIZE)
+    const playerLight = new THREE.PointLight(0xffffff, 18, 16, 2)
+    playerLight.position.set(0, 1.9, 0)
+    playerLight.castShadow = false
+    player.container.add(playerLight)
     player.addToScene()
     player.facePoint(player.position.x, player.position.z - 1)
     player.playIdle()
